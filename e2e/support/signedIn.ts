@@ -20,6 +20,10 @@ export const test = base.extend({
       await client.sendFeedback(route.request().postDataJSON());
       await route.fulfill({ status: 204 });
     });
+    await page.route("**/api/feedback/undo", async (route) => {
+      await client.undoFeedback(route.request().postDataJSON());
+      await route.fulfill({ status: 204 });
+    });
     await use(page);
   },
 });

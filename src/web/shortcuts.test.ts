@@ -29,6 +29,10 @@ describe("shortcutFor", () => {
     expect(press(" ", { shiftKey: true })).toEqual({ kind: "scroll", pages: -0.9 });
   });
 
+  it("undoes with u", () => {
+    expect(press("u")).toEqual({ kind: "undo" });
+  });
+
   it("opens the help with ?", () => {
     expect(press("?", { shiftKey: true })).toEqual({ kind: "help" });
   });

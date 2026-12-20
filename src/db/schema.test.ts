@@ -48,6 +48,22 @@ describe.runIf(url)("database constraints", () => {
     });
   });
 
+  it("only accepts undo events without a label, and gestures with one", async () => {
+    await inRollback(async (tx) => {
+      const { articleId } = await ratedArticle(tx);
+      await tx`insert into feedback_events (article_id, gesture, label) values (${articleId}, 'undo', null)`;
+      await expect(
+        tx`insert into feedback_events (article_id, gesture, label) values (${articleId}, 'undo', 1)`,
+      ).rejects.toThrow(/feedback_events_undo_unlabelled/);
+    });
+    await inRollback(async (tx) => {
+      const { articleId } = await ratedArticle(tx);
+      await expect(
+        tx`insert into feedback_events (article_id, gesture, label) values (${articleId}, 'swipeLeft', null)`,
+      ).rejects.toThrow(/feedback_events_undo_unlabelled/);
+    });
+  });
+
   it("refuses to subscribe to the same feed URL twice", async () => {
     await inRollback(async (tx) => {
       await tx`insert into sources (kind, title, url) values ('feed', 'A', 'https://example.com/feed')`;

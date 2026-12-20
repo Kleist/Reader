@@ -14,7 +14,7 @@ import {
 import { queueResponseSchema } from "../shared/reader.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
-import { loadQueue, recordFeedback } from "./queue.ts";
+import { loadQueue, recordFeedback, undoFeedback } from "./queue.ts";
 import { startSession } from "./session.ts";
 
 const url = process.env.DATABASE_URL;
@@ -188,6 +188,62 @@ describe.runIf(url)("reading queue", () => {
     });
   });
 
+  it("undo puts a rated article back in the queue, unread and not saved", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "undo");
+      const id = await addArticle(tx, source, "undo", new Date("2099-05-01T00:00:00Z"));
+      await recordFeedback(tx, { articleId: id, gesture: "swipeRight" });
+      expect((await loadQueue(tx)).some((a) => a.id === id)).toBe(false);
+
+      expect(await undoFeedback(tx, { articleId: id })).toBe(true);
+      expect((await loadQueue(tx)).some((a) => a.id === id)).toBe(true);
+      const [row] = await tx
+        .select({ readAt: articles.readAt, readLater: articles.readLater })
+        .from(articles)
+        .where(eq(articles.id, id));
+      expect(row).toEqual({ readAt: null, readLater: false });
+
+      // Rated again after the undo, it leaves the queue again.
+      await recordFeedback(tx, { articleId: id, gesture: "scrolledToEnd" });
+      expect((await loadQueue(tx)).some((a) => a.id === id)).toBe(false);
+
+      const events = await tx
+        .select({ gesture: feedbackEvents.gesture, label: feedbackEvents.label })
+        .from(feedbackEvents)
+        .where(eq(feedbackEvents.articleId, id))
+        .orderBy(feedbackEvents.id);
+      expect(events).toEqual([
+        { gesture: "swipeRight", label: 1 },
+        { gesture: "undo", label: null },
+        { gesture: "scrolledToEnd", label: 1 },
+      ]);
+    });
+  });
+
+  it("undo stores nothing when there is no rating to undo", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "undo-twice");
+      const unrated = await addArticle(tx, source, "unrated", null);
+      const rated = await addArticle(tx, source, "rated", null);
+      await recordFeedback(tx, { articleId: rated, gesture: "swipeLeft" });
+
+      expect(await undoFeedback(tx, { articleId: unrated })).toBe(true);
+      expect(await undoFeedback(tx, { articleId: rated })).toBe(true);
+      expect(await undoFeedback(tx, { articleId: rated })).toBe(true);
+      expect(await undoFeedback(tx, { articleId: 2 ** 40 })).toBe(false);
+
+      const events = await tx
+        .select({ articleId: feedbackEvents.articleId, gesture: feedbackEvents.gesture })
+        .from(feedbackEvents)
+        .innerJoin(articles, eq(articles.id, feedbackEvents.articleId))
+        .where(eq(articles.sourceId, source));
+      expect(events).toEqual([
+        { articleId: rated, gesture: "swipeLeft" },
+        { articleId: rated, gesture: "undo" },
+      ]);
+    });
+  });
+
   it("serves the queue and takes feedback over the API when signed in", async () => {
     const cookie = await sessionCookie();
     await inRollback(db, async (tx) => {
@@ -214,6 +270,20 @@ describe.runIf(url)("reading queue", () => {
         await (await app.request("/api/queue", { headers: { cookie } })).json(),
       );
       expect(after.articles.some((a) => a.id === id)).toBe(false);
+
+      const undo = (payload: unknown) =>
+        app.request("/api/feedback/undo", {
+          method: "POST",
+          headers: { cookie, "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      expect((await undo({ articleId: id })).status).toBe(204);
+      expect((await undo({ articleId: "x" })).status).toBe(400);
+      expect((await undo({ articleId: 2 ** 40 })).status).toBe(404);
+      const undone = queueResponseSchema.parse(
+        await (await app.request("/api/queue", { headers: { cookie } })).json(),
+      );
+      expect(undone.articles.some((a) => a.id === id)).toBe(true);
     });
   });
 
@@ -226,5 +296,11 @@ describe.runIf(url)("reading queue", () => {
       body: JSON.stringify({ articleId: 1, gesture: "swipeRight" }),
     });
     expect(res.status).toBe(401);
+    const undo = await app.request("/api/feedback/undo", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ articleId: 1 }),
+    });
+    expect(undo.status).toBe(401);
   });
 });

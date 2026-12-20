@@ -1,5 +1,6 @@
 import {
   type PointerEvent,
+  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -31,6 +32,8 @@ type Props = {
   /** Shown underneath, so a swipe reveals what comes next. */
   next: ArticleCard | undefined;
   onRate: (gesture: Gesture) => void;
+  /** Set while a swipe animates off screen: calling it rates the article at once. */
+  flying: RefObject<(() => void) | null>;
 };
 
 type Drag = {
@@ -63,7 +66,7 @@ function prefersReducedMotion(): boolean {
 }
 
 /** The article at the head of the queue, with the actions that rate it. */
-export function QueueCard({ article, next, onRate }: Props) {
+export function QueueCard({ article, next, onRate, flying }: Props) {
   const cardRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -88,9 +91,15 @@ export function QueueCard({ article, next, onRate }: Props) {
       setWidth(cardWidth);
       setSettling(true);
       setDx(flingOffset(gesture, cardWidth));
-      flingTimer.current = window.setTimeout(() => onRate(gesture), FLING_MS);
+      const land = () => {
+        window.clearTimeout(flingTimer.current);
+        if (flying.current === land) flying.current = null;
+        onRate(gesture);
+      };
+      flying.current = land;
+      flingTimer.current = window.setTimeout(land, FLING_MS);
     },
-    [onRate, reducedMotion],
+    [onRate, reducedMotion, flying],
   );
 
   const readToEnd = useCallback(() => {
@@ -101,14 +110,20 @@ export function QueueCard({ article, next, onRate }: Props) {
   const { pulled, nudge } = usePullToRead(scrollRef, readToEnd);
 
   // A card that leaves the screen mid-fling (e.g. on sign-out) must not rate afterwards.
-  useEffect(() => () => window.clearTimeout(flingTimer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(flingTimer.current);
+      flying.current = null;
+    },
+    [flying],
+  );
 
   // A layout effect, so keys work as soon as the article is on screen, not one frame later.
   useLayoutEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || isForOtherUse(e.target)) return;
       const shortcut = shortcutFor(e);
-      if (!shortcut || shortcut.kind === "help") return;
+      if (shortcut?.kind !== "rate" && shortcut?.kind !== "scroll") return;
       e.preventDefault();
       if (shortcut.kind === "rate") {
         fling(shortcut.gesture);

@@ -45,6 +45,7 @@ describe("createHttpReaderClient", () => {
     await expect(
       client.sendFeedback({ articleId: 7, gesture: "swipeLeft" }),
     ).rejects.toBeInstanceOf(SignedOutError);
+    await expect(client.undoFeedback({ articleId: 7 })).rejects.toBeInstanceOf(SignedOutError);
   });
 
   it("posts feedback as JSON", async () => {
@@ -60,5 +61,20 @@ describe("createHttpReaderClient", () => {
     await expect(
       createHttpReaderClient(fetchFn).sendFeedback({ articleId: 7, gesture: "swipeRight" }),
     ).rejects.toThrow("404");
+  });
+
+  it("posts an undo as JSON", async () => {
+    const { fetchFn, calls } = fakeFetch(new Response(null, { status: 204 }));
+    await createHttpReaderClient(fetchFn).undoFeedback({ articleId: 7 });
+    expect(calls[0]?.url).toBe("/api/feedback/undo");
+    expect(calls[0]?.init?.method).toBe("POST");
+    expect(calls[0]?.init?.body).toBe(JSON.stringify({ articleId: 7 }));
+  });
+
+  it("fails when the server refuses an undo", async () => {
+    const { fetchFn } = fakeFetch(Response.json({ error: "Unknown article" }, { status: 404 }));
+    await expect(createHttpReaderClient(fetchFn).undoFeedback({ articleId: 7 })).rejects.toThrow(
+      "404",
+    );
   });
 });

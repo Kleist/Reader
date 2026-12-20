@@ -1,4 +1,4 @@
-import { and, countDistinct, desc, eq, max } from "drizzle-orm";
+import { and, countDistinct, desc, eq, isNotNull, max } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articleEmbeddings, articles, feedbackEvents, preferenceModels } from "../../db/schema.ts";
 import type { Logger } from "../fetchers/run.ts";
@@ -82,14 +82,21 @@ export async function loadExamples(
         eq(articleEmbeddings.model, embeddingModel),
       ),
     )
+    .where(isNotNull(latest.label))
     .orderBy(desc(latest.eventId))
     .limit(limit);
-  return rows.map((row) => ({
-    articleId: row.articleId,
-    embedding: row.embedding,
-    sourceId: row.sourceId,
-    liked: row.label > 0,
-  }));
+  return rows.flatMap((row) =>
+    row.label === null
+      ? []
+      : [
+          {
+            articleId: row.articleId,
+            embedding: row.embedding,
+            sourceId: row.sourceId,
+            liked: row.label > 0,
+          },
+        ],
+  );
 }
 
 /**

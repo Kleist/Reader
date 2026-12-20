@@ -26,6 +26,14 @@ describe("createMemoryReaderClient", () => {
     expect((await client.fetchQueue()).map((a) => a.id)).toEqual([2]);
   });
 
+  it("puts an undone article back in the queue", async () => {
+    const { client, undone } = createMemoryReaderClient([article(1), article(2)]);
+    await client.sendFeedback({ articleId: 1, gesture: "swipeLeft" });
+    await client.undoFeedback({ articleId: 1 });
+    expect(undone).toEqual([{ articleId: 1 }]);
+    expect((await client.fetchQueue()).map((a) => a.id)).toEqual([1, 2]);
+  });
+
   it("rejects feedback for an unknown article", async () => {
     const { client, sent } = createMemoryReaderClient([article(1)]);
     await expect(client.sendFeedback({ articleId: 9, gesture: "swipeRight" })).rejects.toThrow(
