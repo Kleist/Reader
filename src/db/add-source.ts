@@ -5,6 +5,7 @@ import { sources } from "./schema.ts";
 
 // Adds a subscription from the command line, so no web endpoint is needed for it:
 //   pnpm source:add feed "Example Blog" https://blog.example.org/feed
+//   pnpm source:add lore "Widget driver" linux-media "s:widget OR dfn:drivers/media/widget"
 // In production: fly ssh console -C "node dist/server/db/add-source.js feed <title> <url>"
 const source = parseNewSource(process.argv.slice(2));
 if (!source) {
