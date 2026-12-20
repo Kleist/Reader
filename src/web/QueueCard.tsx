@@ -12,6 +12,7 @@ import {
   type SwipeGesture,
   swipeThreshold,
 } from "./gestures.ts";
+import { shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   article: ArticleCard;
@@ -45,6 +46,19 @@ function startsInSidewaysScroller(target: EventTarget, card: HTMLElement): boole
   return false;
 }
 
+function Kbd({ children }: { children: string }) {
+  return (
+    <kbd className="rounded border border-gray-700 px-1 font-sans text-gray-400">{children}</kbd>
+  );
+}
+
+function isEditable(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+  );
+}
+
 function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
@@ -52,6 +66,7 @@ function prefersReducedMotion(): boolean {
 /** The article at the head of the queue, with the actions that rate it. */
 export function QueueCard({ article, next, onRate }: Props) {
   const cardRef = useRef<HTMLElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const leaving = useRef(false);
   const draggedAway = useRef(false);
@@ -81,6 +96,26 @@ export function QueueCard({ article, next, onRate }: Props) {
 
   // A card that leaves the screen mid-fling (e.g. on sign-out) must not rate afterwards.
   useEffect(() => () => window.clearTimeout(flingTimer.current), []);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.defaultPrevented || isEditable(e.target)) return;
+      const shortcut = shortcutFor(e);
+      if (!shortcut) return;
+      e.preventDefault();
+      if (shortcut.kind === "rate") {
+        fling(shortcut.gesture);
+      } else {
+        const scroller = scrollRef.current;
+        scroller?.scrollBy({
+          top: scroller.clientHeight * shortcut.pages,
+          behavior: reducedMotion ? "instant" : "smooth",
+        });
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [fling, reducedMotion]);
 
   function onPointerDown(e: PointerEvent<HTMLElement>) {
     if (leaving.current || !e.isPrimary || e.button !== 0) return;
@@ -180,26 +215,37 @@ export function QueueCard({ article, next, onRate }: Props) {
           >
             {dx > 0 ? "Like" : "Nope"}
           </div>
-          <div className="h-full touch-pan-y overflow-y-auto overscroll-contain">
+          <div ref={scrollRef} className="h-full touch-pan-y overflow-y-auto overscroll-contain">
             <ArticleView article={article} />
           </div>
         </article>
       </main>
-      <footer className="flex justify-center gap-4 border-t border-gray-800 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <button
-          type="button"
-          onClick={() => fling("swipeLeft")}
-          className="flex-1 rounded-full border border-gray-700 px-5 py-2 font-medium text-gray-200 hover:bg-gray-800 md:flex-none"
+      <footer className="border-t border-gray-800 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+        <div className="flex justify-center gap-4">
+          <button
+            type="button"
+            aria-keyshortcuts="ArrowLeft h"
+            onClick={() => fling("swipeLeft")}
+            className="flex-1 rounded-full border border-gray-700 px-5 py-2 font-medium text-gray-200 hover:bg-gray-800 md:flex-none"
+          >
+            Don't like
+          </button>
+          <button
+            type="button"
+            aria-keyshortcuts="ArrowRight l"
+            onClick={() => fling("swipeRight")}
+            className="flex-1 rounded-full bg-sky-600 px-5 py-2 font-medium text-white hover:bg-sky-500 md:flex-none"
+          >
+            Like
+          </button>
+        </div>
+        <p
+          data-testid="shortcut-hint"
+          className="mt-2 hidden text-center text-xs text-gray-500 pointer-fine:block"
         >
-          Don't like
-        </button>
-        <button
-          type="button"
-          onClick={() => fling("swipeRight")}
-          className="flex-1 rounded-full bg-sky-600 px-5 py-2 font-medium text-white hover:bg-sky-500 md:flex-none"
-        >
-          Like
-        </button>
+          <Kbd>←</Kbd> <Kbd>h</Kbd> don't like · <Kbd>→</Kbd> <Kbd>l</Kbd> like · <Kbd>j</Kbd>{" "}
+          <Kbd>k</Kbd> <Kbd>space</Kbd> scroll
+        </p>
       </footer>
     </>
   );
