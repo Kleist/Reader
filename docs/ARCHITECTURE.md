@@ -45,7 +45,8 @@ Most sources are RSS or Atom, handled by one generic feed fetcher:
   private, like every other subscription, and lives only in the database.
 
 Hacker News has its own fetcher (official API): the top 30 stories, keyed by
-item id.
+item id. For link stories without inline text, it also fetches the linked page
+and extracts the article HTML with Readability (skipping stories already stored).
 
 The fetchers live in `src/server/fetchers/`. A scheduler inside the server
 process fetches every enabled source, one at a time, every
