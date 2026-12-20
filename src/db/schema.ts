@@ -19,7 +19,11 @@ import {
 import { gestures } from "../shared/feedback.ts";
 
 export const sourceKind = pgEnum("source_kind", ["feed", "hackernews"]);
-export const gesture = pgEnum("gesture", gestures);
+/**
+ * What a feedback event records: a gesture, or `undo`, which cancels the
+ * article's previous rating (the log is append-only, so undo is an event too).
+ */
+export const gesture = pgEnum("gesture", [...gestures, "undo"]);
 
 /** A subscription. Private data: lives only in the database, never in git. */
 export const sources = pgTable(
@@ -78,12 +82,18 @@ export const feedbackEvents = pgTable(
       .notNull()
       .references(() => articles.id, { onDelete: "restrict" }),
     gesture: gesture().notNull(),
-    label: smallint().notNull(),
+    /** +1 or -1 for a gesture; null for undo, which has no label. */
+    label: smallint(),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("feedback_events_article").on(t.articleId),
     check("feedback_events_label", sql`${t.label} in (-1, 1)`),
+    // Compared as text: a migration can't use a new enum value in the transaction that adds it.
+    check(
+      "feedback_events_undo_unlabelled",
+      sql`(${t.label} is null) = (${t.gesture}::text = 'undo')`,
+    ),
   ],
 );
 

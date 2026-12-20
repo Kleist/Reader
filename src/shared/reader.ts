@@ -28,6 +28,10 @@ export const feedbackRequestSchema = z.object({
 });
 export type FeedbackRequest = z.infer<typeof feedbackRequestSchema>;
 
+/** Body of POST /api/feedback/undo. */
+export const undoRequestSchema = z.object({ articleId: z.number().int().positive() });
+export type UndoRequest = z.infer<typeof undoRequestSchema>;
+
 /** The session is gone (expired or signed out elsewhere): the owner must sign in again. */
 export class SignedOutError extends Error {
   constructor() {

@@ -65,6 +65,8 @@ API, so subscriptions never pass through an endpoint before login exists.
 ## Ranking
 
 1. Every gesture is stored in `feedback_events`, append-only, from day one.
+   Undo is an event too: it cancels the article's rating, and training uses
+   each article's latest event.
 2. Each article gets an embedding from a paid API, using a model that handles
    both Danish and English. Stored in Postgres with `pgvector`.
 3. A small model (logistic regression) is trained on the swipes, with the

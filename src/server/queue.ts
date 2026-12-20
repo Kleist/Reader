@@ -1,9 +1,15 @@
-import { and, desc, eq, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Executor } from "../db/client.ts";
 import { articleEmbeddings, articles, feedbackEvents, sources } from "../db/schema.ts";
 import { feedbackFor } from "../shared/feedback.ts";
-import { type ArticleCard, type FeedbackRequest, feedbackRequestSchema } from "../shared/reader.ts";
+import {
+  type ArticleCard,
+  type FeedbackRequest,
+  feedbackRequestSchema,
+  type UndoRequest,
+  undoRequestSchema,
+} from "../shared/reader.ts";
 import { latestModel } from "./ranking/train.ts";
 
 /**
@@ -28,9 +34,11 @@ export const SCORE_LIMIT = 4;
 
 /**
  * Unrated articles from enabled sources, best first: by the latest
- * preference model's score minus an age penalty. Before there is a model, and
- * for articles not embedded yet (or embedded by another embedding model than
- * the one it was trained on), the score is 0, which leaves newest first.
+ * preference model's score minus an age penalty. An article is unrated when
+ * it has no feedback, or when its latest feedback is an undo. Before there is
+ * a model, and for articles not embedded yet (or embedded by another embedding
+ * model than the one it was trained on), the score is 0, which leaves newest
+ * first.
  */
 export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<ArticleCard[]> {
   const model = await latestModel(db);
@@ -61,12 +69,11 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
     .where(
       and(
         eq(sources.enabled, true),
-        notExists(
-          db
-            .select({ one: sql`1` })
-            .from(feedbackEvents)
-            .where(eq(feedbackEvents.articleId, articles.id)),
-        ),
+        sql`coalesce((
+          select ${feedbackEvents.gesture} from ${feedbackEvents}
+          where ${feedbackEvents.articleId} = ${articles.id}
+          order by ${feedbackEvents.id} desc limit 1
+        )::text, 'undo') = 'undo'`,
       ),
     )
     .orderBy(
@@ -110,6 +117,38 @@ export async function recordFeedback(db: Executor, request: FeedbackRequest): Pr
   });
 }
 
+/**
+ * Cancels an article's latest rating: appends an undo event, so training
+ * treats the article as unrated, and puts it back in the queue (unread, not
+ * saved for later). Ratings only come from the queue, where articles are
+ * unrated, so there is no earlier state to restore. Undoing an article that
+ * has no rating, or whose rating is already undone, changes nothing. Returns
+ * false if the article does not exist.
+ */
+export async function undoFeedback(db: Executor, { articleId }: UndoRequest): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const [article] = await tx
+      .select({ id: articles.id })
+      .from(articles)
+      .where(eq(articles.id, articleId))
+      .for("update");
+    if (!article) return false;
+    const [latest] = await tx
+      .select({ gesture: feedbackEvents.gesture })
+      .from(feedbackEvents)
+      .where(eq(feedbackEvents.articleId, article.id))
+      .orderBy(desc(feedbackEvents.id))
+      .limit(1);
+    if (!latest || latest.gesture === "undo") return true;
+    await tx.insert(feedbackEvents).values({ articleId: article.id, gesture: "undo", label: null });
+    await tx
+      .update(articles)
+      .set({ readAt: null, readLater: false })
+      .where(eq(articles.id, article.id));
+    return true;
+  });
+}
+
 /** The reading queue API, mounted at /api behind the session guard. */
 export function queueRoutes(db: Executor) {
   const app = new Hono();
@@ -120,6 +159,13 @@ export function queueRoutes(db: Executor) {
     const body = feedbackRequestSchema.safeParse(await c.req.json().catch(() => undefined));
     if (!body.success) return c.json({ error: "Invalid feedback" }, 400);
     if (!(await recordFeedback(db, body.data))) return c.json({ error: "Unknown article" }, 404);
+    return c.body(null, 204);
+  });
+
+  app.post("/feedback/undo", async (c) => {
+    const body = undoRequestSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!body.success) return c.json({ error: "Invalid undo" }, 400);
+    if (!(await undoFeedback(db, body.data))) return c.json({ error: "Unknown article" }, 404);
     return c.body(null, 204);
   });
 
