@@ -4,6 +4,10 @@ RUN corepack enable
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY . .
+ARG VITE_PREVIEW_PR_NUMBER=""
+ARG VITE_PREVIEW_PR_TITLE=""
+ENV VITE_PREVIEW_PR_NUMBER=$VITE_PREVIEW_PR_NUMBER \
+    VITE_PREVIEW_PR_TITLE=$VITE_PREVIEW_PR_TITLE
 RUN pnpm build && pnpm prune --prod
 
 FROM node:22-slim
