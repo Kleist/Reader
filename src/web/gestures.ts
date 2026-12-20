@@ -64,3 +64,16 @@ export function cardTransform(dx: number, width: number, reducedMotion: boolean)
 export function flingOffset(gesture: SwipeGesture, width: number): number {
   return (gesture === "swipeRight" ? 1 : -1) * width * 1.5;
 }
+
+type ScrollPosition = Pick<HTMLElement, "scrollTop" | "clientHeight" | "scrollHeight">;
+
+/**
+ * Whether a scroll container shows its last pixel. The tolerance absorbs
+ * fractional scroll positions on high-density screens.
+ */
+export function isScrolledToEnd(
+  { scrollTop, clientHeight, scrollHeight }: ScrollPosition,
+  tolerance = 2,
+): boolean {
+  return scrollHeight > clientHeight && scrollTop + clientHeight >= scrollHeight - tolerance;
+}

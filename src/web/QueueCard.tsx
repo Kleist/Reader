@@ -1,4 +1,5 @@
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { Gesture } from "../shared/feedback.ts";
 import type { ArticleCard } from "../shared/reader.ts";
 import { ArticleView } from "./ArticleView.tsx";
 import {
@@ -6,6 +7,7 @@ import {
   type DragIntent,
   dragIntent,
   flingOffset,
+  isScrolledToEnd,
   type PointerSample,
   releasedSwipe,
   releaseVelocity,
@@ -18,7 +20,7 @@ type Props = {
   article: ArticleCard;
   /** Shown underneath, so a swipe reveals what comes next. */
   next: ArticleCard | undefined;
-  onRate: (gesture: SwipeGesture) => void;
+  onRate: (gesture: Gesture) => void;
 };
 
 type Drag = {
@@ -215,8 +217,22 @@ export function QueueCard({ article, next, onRate }: Props) {
           >
             {dx > 0 ? "Like" : "Nope"}
           </div>
-          <div ref={scrollRef} className="h-full touch-pan-y overflow-y-auto overscroll-contain">
-            <ArticleView article={article} />
+          <div
+            ref={scrollRef}
+            className="h-full touch-pan-y overflow-y-auto overscroll-contain"
+            onScroll={(e) => {
+              if (leaving.current || !isScrolledToEnd(e.currentTarget)) return;
+              leaving.current = true;
+              onRate("scrolledToEnd");
+            }}
+          >
+            <div className="min-h-full">
+              <ArticleView article={article} />
+            </div>
+            {/* Every article scrolls past its end, so reaching the bottom is deliberate. */}
+            <p className="flex h-1/3 items-end justify-center pb-8 text-sm text-gray-500">
+              Keep scrolling to mark as read
+            </p>
           </div>
         </article>
       </main>

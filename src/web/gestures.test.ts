@@ -3,6 +3,7 @@ import {
   cardTransform,
   dragIntent,
   flingOffset,
+  isScrolledToEnd,
   releasedSwipe,
   releaseVelocity,
   swipeThreshold,
@@ -89,5 +90,22 @@ describe("flingOffset", () => {
   it("sends the card off screen on the side it was swiped to", () => {
     expect(flingOffset("swipeRight", 400)).toBe(600);
     expect(flingOffset("swipeLeft", 400)).toBe(-600);
+  });
+});
+
+describe("isScrolledToEnd", () => {
+  it("is true once the last pixel is in view", () => {
+    expect(isScrolledToEnd({ scrollTop: 1200, clientHeight: 800, scrollHeight: 2000 })).toBe(true);
+    expect(isScrolledToEnd({ scrollTop: 1198.5, clientHeight: 800, scrollHeight: 2000 })).toBe(
+      true,
+    );
+  });
+
+  it("is false above the end", () => {
+    expect(isScrolledToEnd({ scrollTop: 1000, clientHeight: 800, scrollHeight: 2000 })).toBe(false);
+  });
+
+  it("is false for content that does not scroll", () => {
+    expect(isScrolledToEnd({ scrollTop: 0, clientHeight: 800, scrollHeight: 800 })).toBe(false);
   });
 });
