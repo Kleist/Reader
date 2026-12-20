@@ -4,12 +4,30 @@ import type { Fetch } from "./http.ts";
 
 const API = "https://hacker-news.firebaseio.com/v0";
 
-/** A fake of the HN API, serving the given JSON bodies by URL. */
-function fakeApi(bodies: Record<string, unknown>): { fetchFn: Fetch; requested: string[] } {
+const ARTICLE_HTML = `<!doctype html>
+<html>
+  <head><title>Synthetic Link</title></head>
+  <body>
+    <article>
+      <h1>Synthetic Link</h1>
+      <p>First paragraph of a synthetic linked article that is long enough for Readability to extract cleanly.</p>
+      <p>Second paragraph with enough prose to comfortably exceed the extraction threshold used by Readability.</p>
+    </article>
+  </body>
+</html>`;
+
+/** A fake of the HN API and linked pages, serving JSON bodies or HTML strings by URL. */
+function fakeApi(
+  bodies: Record<string, unknown>,
+  pages: Record<string, string> = {},
+): { fetchFn: Fetch; requested: string[] } {
   const requested: string[] = [];
   const fetchFn: Fetch = async (input) => {
     const url = String(input);
     requested.push(url);
+    if (url in pages) {
+      return new Response(pages[url], { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
     if (!(url in bodies)) return new Response("not found", { status: 404 });
     return Response.json(bodies[url]);
   };
@@ -17,49 +35,166 @@ function fakeApi(bodies: Record<string, unknown>): { fetchFn: Fetch; requested: 
 }
 
 describe("fetchHackerNews", () => {
-  it("maps the top stories, linking text posts to their HN page", async () => {
-    const { fetchFn, requested } = fakeApi({
-      [`${API}/topstories.json`]: [101, 102, 103, 104, 105, 106],
-      [`${API}/item/101.json`]: {
-        id: 101,
+  it("maps the top stories, fetching linked page content and keeping text posts", async () => {
+    const { fetchFn, requested } = fakeApi(
+      {
+        [`${API}/topstories.json`]: [101, 102, 103, 104, 105, 106],
+        [`${API}/item/101.json`]: {
+          id: 101,
+          type: "story",
+          title: "A synthetic link",
+          url: "https://example.com/link",
+          by: "alice",
+          time: 1_800_000_000,
+        },
+        [`${API}/item/102.json`]: {
+          id: 102,
+          type: "story",
+          title: "Ask HN: A synthetic question?",
+          by: "bob",
+          text: "<p>Question text</p>",
+          time: 1_800_000_060,
+        },
+        [`${API}/item/103.json`]: { id: 103, type: "job", title: "Hiring", time: 1_800_000_000 },
+        [`${API}/item/104.json`]: { id: 104, type: "story", deleted: true },
+        [`${API}/item/105.json`]: null,
+      },
+      {
+        "https://example.com/link": ARTICLE_HTML,
+      },
+    );
+
+    const stories = await fetchHackerNews(fetchFn, 5);
+    expect(stories).toHaveLength(2);
+    expect(stories[0]).toMatchObject({
+      externalId: "101",
+      title: "A synthetic link",
+      url: "https://example.com/link",
+      author: "alice",
+      publishedAt: new Date(1_800_000_000_000),
+    });
+    expect(stories[0]?.contentHtml).toContain("First paragraph of a synthetic linked article");
+    expect(stories[1]).toEqual({
+      externalId: "102",
+      title: "Ask HN: A synthetic question?",
+      url: "https://news.ycombinator.com/item?id=102",
+      author: "bob",
+      contentHtml: "<p>Question text</p>",
+      publishedAt: new Date(1_800_000_060_000),
+    });
+    expect(requested).toContain("https://example.com/link");
+    expect(requested).not.toContain(`${API}/item/106.json`);
+  });
+
+  it("keeps a link story with null content when its page cannot be fetched", async () => {
+    const { fetchFn } = fakeApi({
+      [`${API}/topstories.json`]: [151],
+      [`${API}/item/151.json`]: {
+        id: 151,
         type: "story",
-        title: "A synthetic link",
-        url: "https://example.com/link",
-        by: "alice",
+        title: "Unreachable link",
+        url: "https://example.com/missing",
         time: 1_800_000_000,
       },
-      [`${API}/item/102.json`]: {
-        id: 102,
-        type: "story",
-        title: "Ask HN: A synthetic question?",
-        by: "bob",
-        text: "<p>Question text</p>",
-        time: 1_800_000_060,
-      },
-      [`${API}/item/103.json`]: { id: 103, type: "job", title: "Hiring", time: 1_800_000_000 },
-      [`${API}/item/104.json`]: { id: 104, type: "story", deleted: true },
-      [`${API}/item/105.json`]: null,
     });
-
-    expect(await fetchHackerNews(fetchFn, 5)).toEqual([
+    const stories = await fetchHackerNews(fetchFn);
+    expect(stories).toEqual([
       {
-        externalId: "101",
-        title: "A synthetic link",
-        url: "https://example.com/link",
-        author: "alice",
+        externalId: "151",
+        title: "Unreachable link",
+        url: "https://example.com/missing",
+        author: null,
         contentHtml: null,
         publishedAt: new Date(1_800_000_000_000),
       },
-      {
-        externalId: "102",
-        title: "Ask HN: A synthetic question?",
-        url: "https://news.ycombinator.com/item?id=102",
-        author: "bob",
-        contentHtml: "<p>Question text</p>",
-        publishedAt: new Date(1_800_000_060_000),
-      },
     ]);
-    expect(requested).not.toContain(`${API}/item/106.json`);
+  });
+
+  it("skips fetching linked content for ids returned by skipContent", async () => {
+    const { fetchFn, requested } = fakeApi(
+      {
+        [`${API}/topstories.json`]: [161, 162],
+        [`${API}/item/161.json`]: {
+          id: 161,
+          type: "story",
+          title: "Already stored",
+          url: "https://example.com/stored",
+          time: 1_800_000_000,
+        },
+        [`${API}/item/162.json`]: {
+          id: 162,
+          type: "story",
+          title: "New link",
+          url: "https://example.com/new",
+          time: 1_800_000_000,
+        },
+      },
+      {
+        "https://example.com/stored": ARTICLE_HTML,
+        "https://example.com/new": ARTICLE_HTML,
+      },
+    );
+
+    const stories = await fetchHackerNews(fetchFn, 2, {
+      skipContent: async (ids) => {
+        expect(ids).toEqual(["161", "162"]);
+        return new Set(["161"]);
+      },
+    });
+
+    expect(requested).not.toContain("https://example.com/stored");
+    expect(requested).toContain("https://example.com/new");
+    expect(stories[0]?.contentHtml).toBeNull();
+    expect(stories[1]?.contentHtml).toContain("First paragraph of a synthetic linked article");
+  });
+
+  it("does not call skipContent when no stories need linked content", async () => {
+    const { fetchFn } = fakeApi({
+      [`${API}/topstories.json`]: [171],
+      [`${API}/item/171.json`]: {
+        id: 171,
+        type: "story",
+        title: "Ask HN: Only text",
+        text: "<p>Text</p>",
+      },
+    });
+    let called = false;
+    await fetchHackerNews(fetchFn, 1, {
+      skipContent: async () => {
+        called = true;
+        return new Set();
+      },
+    });
+    expect(called).toBe(false);
+  });
+
+  it("limits concurrent linked page fetches", async () => {
+    const ids = [181, 182, 183, 184, 185, 186, 187, 188];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const fetchFn: Fetch = async (input) => {
+      const url = String(input);
+      if (url === `${API}/topstories.json`) return Response.json(ids);
+      const match = url.match(/\/item\/(\d+)\.json$/);
+      if (match) {
+        const id = Number(match[1]);
+        return Response.json({
+          id,
+          type: "story",
+          title: `Story ${id}`,
+          url: `https://example.com/story/${id}`,
+        });
+      }
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return new Response(ARTICLE_HTML, { headers: { "Content-Type": "text/html" } });
+    };
+    const stories = await fetchHackerNews(fetchFn, ids.length);
+    expect(stories).toHaveLength(ids.length);
+    expect(maxInFlight).toBeGreaterThan(1);
+    expect(maxInFlight).toBeLessThanOrEqual(5);
   });
 
   it("skips items that fail and keeps the rest", async () => {

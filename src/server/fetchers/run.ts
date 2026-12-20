@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
-import { sources } from "../../db/schema.ts";
+import { articles, sources } from "../../db/schema.ts";
 import { type FeedValidators, fetchFeed } from "./feed.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
@@ -10,6 +10,7 @@ export type Logger = Pick<Console, "info" | "error">;
 type Source = typeof sources.$inferSelect;
 
 async function read(
+  db: Executor,
   fetchFn: Fetch,
   source: Source,
 ): Promise<{ articles: FetchedArticle[]; validators: FeedValidators }> {
@@ -22,7 +23,18 @@ async function read(
       });
     case "hackernews":
       return {
-        articles: await fetchHackerNews(fetchFn),
+        articles: await fetchHackerNews(fetchFn, 30, {
+          skipContent: async (externalIds) => {
+            if (externalIds.length === 0) return new Set();
+            const existing = await db
+              .select({ externalId: articles.externalId })
+              .from(articles)
+              .where(
+                and(eq(articles.sourceId, source.id), inArray(articles.externalId, externalIds)),
+              );
+            return new Set(existing.map((row) => row.externalId));
+          },
+        }),
         validators: { etag: null, lastModified: null },
       };
   }
@@ -30,8 +42,8 @@ async function read(
 
 /** Fetches one source, stores its new articles and returns how many there were. */
 export async function fetchSource(db: Executor, fetchFn: Fetch, source: Source): Promise<number> {
-  const { articles, validators } = await read(fetchFn, source);
-  const added = await storeArticles(db, source.id, articles);
+  const { articles: fetched, validators } = await read(db, fetchFn, source);
+  const added = await storeArticles(db, source.id, fetched);
   await db
     .update(sources)
     .set({ ...validators, lastFetchedAt: new Date() })

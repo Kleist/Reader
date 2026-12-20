@@ -1,9 +1,11 @@
 import { z } from "zod";
+import { fetchArticleContent } from "./content.ts";
 import { type Fetch, httpGet } from "./http.ts";
 import type { FetchedArticle } from "./store.ts";
 import { httpUrl } from "./url.ts";
 
 const API = "https://hacker-news.firebaseio.com/v0";
+const CONTENT_CONCURRENCY = 4;
 
 const storyIds = z.array(z.number().int().positive());
 
@@ -22,16 +24,26 @@ const item = z
   })
   .nullable();
 
+export type HackerNewsOptions = {
+  /** Returns external ids whose content is already stored and should not be re-fetched. */
+  skipContent?: (externalIds: string[]) => Promise<ReadonlySet<string>>;
+};
+
 async function getJson<T>(fetchFn: Fetch, url: string, schema: z.ZodType<T>): Promise<T> {
   const response = await httpGet(fetchFn, url, { Accept: "application/json" });
   return schema.parse(await response.json());
 }
 
 /**
- * Reads the current top `limit` stories. Text posts (Ask HN), and stories whose link is not
- * http(s), link to their HN page.
+ * Reads the current top `limit` stories and fetches linked page content for stories
+ * without inline text. Text posts (Ask HN), and stories whose link is not http(s),
+ * link to their HN page.
  */
-export async function fetchHackerNews(fetchFn: Fetch, limit = 30): Promise<FetchedArticle[]> {
+export async function fetchHackerNews(
+  fetchFn: Fetch,
+  limit = 30,
+  options: HackerNewsOptions = {},
+): Promise<FetchedArticle[]> {
   const ids = await getJson(fetchFn, `${API}/topstories.json`, storyIds);
   const results = await Promise.allSettled(
     ids.slice(0, limit).map((id) => getJson(fetchFn, `${API}/item/${id}.json`, item)),
@@ -42,18 +54,47 @@ export async function fetchHackerNews(fetchFn: Fetch, limit = 30): Promise<Fetch
   if (rejected && results.every((result) => result.status === "rejected")) {
     throw rejected.reason;
   }
-  const items = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
-  return items.flatMap((story) => {
+  const stories = results.flatMap((result) => {
+    if (result.status !== "fulfilled") return [];
+    const story = result.value;
     if (story?.type !== "story" || story.deleted || story.dead || !story.title) {
       return [];
     }
-    return {
-      externalId: String(story.id),
-      title: story.title,
-      url: httpUrl(story.url) ?? `https://news.ycombinator.com/item?id=${story.id}`,
-      author: story.by ?? null,
-      contentHtml: story.text ?? null,
-      publishedAt: story.time === undefined ? null : new Date(story.time * 1000),
-    };
+    return [
+      {
+        story,
+        title: story.title,
+        externalId: String(story.id),
+        safeUrl: httpUrl(story.url),
+      },
+    ];
   });
+  const needContent = stories.filter(({ story, safeUrl }) => !story.text && safeUrl !== null);
+  const skipped =
+    options.skipContent && needContent.length > 0
+      ? await options.skipContent(needContent.map((entry) => entry.externalId))
+      : new Set<string>();
+  const toFetch = needContent.filter((entry) => !skipped.has(entry.externalId));
+  const fetched = new Map<string, string | null>();
+  let next = 0;
+  const worker = async () => {
+    while (next < toFetch.length) {
+      const entry = toFetch[next];
+      next += 1;
+      if (entry?.safeUrl) {
+        fetched.set(entry.externalId, await fetchArticleContent(fetchFn, entry.safeUrl));
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(CONTENT_CONCURRENCY, toFetch.length) }, () => worker()),
+  );
+  return stories.map(({ story, title, externalId, safeUrl }) => ({
+    externalId,
+    title,
+    url: safeUrl ?? `https://news.ycombinator.com/item?id=${story.id}`,
+    author: story.by ?? null,
+    contentHtml: story.text ?? fetched.get(externalId) ?? null,
+    publishedAt: story.time === undefined ? null : new Date(story.time * 1000),
+  }));
 }
