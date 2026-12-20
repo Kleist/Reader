@@ -21,6 +21,7 @@ import {
   type SwipeGesture,
   swipeThreshold,
 } from "./gestures.ts";
+import { Kbd } from "./Kbd.tsx";
 import { ariaKeysFor, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
@@ -53,12 +54,6 @@ function startsInSidewaysScroller(target: EventTarget, card: HTMLElement): boole
     }
   }
   return false;
-}
-
-function Kbd({ children }: { children: string }) {
-  return (
-    <kbd className="rounded border border-gray-700 px-1 font-sans text-gray-400">{children}</kbd>
-  );
 }
 
 function isEditable(target: EventTarget | null): boolean {
