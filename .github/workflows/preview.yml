@@ -1,14 +1,15 @@
 name: Preview
 
-# Deploys each pull request to one shared staging app (fly.staging.toml) with a
-# fresh copy of the production data, and posts the link on the PR. The last PR
-# pushed is the one running there. Skipped until the one-time setup in
-# docs/SETUP.md (section 7) is done, and always for PRs from forks, which get
-# no secrets and must never see the owner's data.
+# Deploys a pull request to one shared staging app (fly.staging.toml) with a
+# fresh copy of the production data, and posts the link on the PR. Previews are
+# opt-in: only PRs with the `preview` label deploy, so unrelated pushes do not
+# overwrite the preview currently running there. Skipped until the one-time
+# setup in docs/SETUP.md (section 7) is done, and always for PRs from forks,
+# which get no secrets and must never see the owner's data.
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [labeled, synchronize, reopened]
 
 permissions:
   contents: read
@@ -19,7 +20,10 @@ concurrency:
 
 jobs:
   preview:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      ((github.event.action == 'labeled' && github.event.label.name == 'preview') ||
+      (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'preview')))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment:
@@ -102,7 +106,7 @@ jobs:
 
           Deployed \`${HEAD_SHA:0:7}\` on $(date -u '+%Y-%m-%d %H:%M UTC') ([run]($RUN_URL)), on a fresh copy of the production data.
 
-          Swipes and other changes made here are wiped on the next preview deploy and never reach production. There is one preview app, so a push to another PR replaces this one."
+          Swipes and other changes made here are wiped on the next preview deploy and never reach production. There is one preview app, so deploying another PR with the \`preview\` label replaces this one."
           id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
             --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -1)
           if [ -n "$id" ]; then
