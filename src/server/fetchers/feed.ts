@@ -1,4 +1,5 @@
 import { parseFeed as parseFeedXml } from "feedsmith";
+import { type Fetch, httpGet } from "./http.ts";
 import type { FetchedArticle } from "./store.ts";
 import { httpUrl } from "./url.ts";
 
@@ -10,6 +11,34 @@ type FeedItem = {
   contentHtml: string | undefined;
   published: string | undefined;
 };
+
+const ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8";
+
+/** Downloads and parses the feed at `url`. */
+export async function fetchFeed(fetchFn: Fetch, url: string): Promise<FetchedArticle[]> {
+  const response = await httpGet(fetchFn, url, { Accept: ACCEPT });
+  return parseFeed(await decodeBody(response));
+}
+
+/**
+ * The body as text in the feed's own encoding: the Content-Type charset, else the XML
+ * declaration's, else UTF-8. `response.text()` would always assume UTF-8 and garble
+ * feeds in ISO-8859-1 or Windows-1252 for good, since stored articles are never rewritten.
+ */
+export async function decodeBody(response: Response): Promise<string> {
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  const declaration = new TextDecoder("latin1").decode(bytes.subarray(0, 200));
+  const charset =
+    response.headers.get("Content-Type")?.match(/charset="?([\w.:-]+)/i)?.[1] ??
+    declaration.match(/^(?:\uFEFF)?<\?xml[^>]*\bencoding=["']([\w.:-]+)["']/)?.[1] ??
+    "utf-8";
+  try {
+    return new TextDecoder(charset).decode(bytes);
+  } catch {
+    // An unknown label: UTF-8 is by far the most likely real encoding.
+    return new TextDecoder().decode(bytes);
+  }
+}
 
 /**
  * Reads an RSS (0.9x, 2.0), RDF (RSS 1.0) or Atom document into articles. Items with

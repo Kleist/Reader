@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { parseFeed } from "./feed.ts";
+import { decodeBody, fetchFeed, parseFeed } from "./feed.ts";
+import type { Fetch } from "./http.ts";
 
 const fixture = (name: string) =>
   readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8");
@@ -89,5 +90,45 @@ describe("parseFeed", () => {
 
   it("refuses a document that is not a feed", () => {
     expect(() => parseFeed("<html><body>Not a feed</body></html>")).toThrow();
+  });
+});
+
+describe("fetchFeed", () => {
+  it("downloads and parses the feed", async () => {
+    const requested: string[] = [];
+    const fetchFn: Fetch = async (input) => {
+      requested.push(String(input));
+      return new Response(fixture("atom.xml"));
+    };
+    const fetched = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom");
+    expect(requested).toEqual(["https://blog.example.org/feed.atom"]);
+    expect(fetched.map((a) => a.title)).toEqual(["Writing a parser", "Untitled thoughts"]);
+  });
+});
+
+describe("decodeBody", () => {
+  const latin1 = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+
+  it("uses the charset from Content-Type", async () => {
+    const response = new Response(latin1("<title>Grøn omstilling</title>"), {
+      headers: { "Content-Type": "application/rss+xml; charset=ISO-8859-1" },
+    });
+    expect(await decodeBody(response)).toBe("<title>Grøn omstilling</title>");
+  });
+
+  it("uses the encoding from the XML declaration", async () => {
+    const xml = '<?xml version="1.0" encoding="windows-1252"?><title>Grøn</title>';
+    expect(await decodeBody(new Response(latin1(xml)))).toBe(xml);
+  });
+
+  it("defaults to UTF-8", async () => {
+    expect(await decodeBody(new Response("<title>Grøn</title>"))).toBe("<title>Grøn</title>");
+  });
+
+  it("falls back to UTF-8 for an unknown charset", async () => {
+    const response = new Response("<title>Grøn</title>", {
+      headers: { "Content-Type": "text/xml; charset=x-unknown" },
+    });
+    expect(await decodeBody(response)).toBe("<title>Grøn</title>");
   });
 });
