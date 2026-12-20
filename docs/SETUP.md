@@ -123,14 +123,15 @@ use the browser menu's **Install app** / **Add to Home screen**.
 
 ## 7. PR previews (optional)
 
-Each pull request can deploy to one shared staging app,
+A pull request can deploy to one shared staging app,
 <https://kleist-reader-staging.fly.dev>, so you can try a change on the phone
-before merging. Every preview deploy resets a Neon `staging` branch to
-production's current data, then runs the PR's migrations on it. Production is
-never written to, and the data never passes through GitHub (no dumps, no
-artifacts, nothing in the public logs). The staging app has the same GitHub
-login and the same single allowed account as production. Until this section is
-done, the **Preview** workflow skips itself with a warning.
+before merging. Previews are opt-in via the `preview` label, so pushes to other
+PRs do not overwrite the one you are testing. Every preview deploy resets a Neon
+`staging` branch to production's current data, then runs the PR's migrations on
+it. Production is never written to, and the data never passes through GitHub (no
+dumps, no artifacts, nothing in the public logs). The staging app has the same
+GitHub login and the same single allowed account as production. Until this
+section is done, the **Preview** workflow skips itself with a warning.
 
 Needs steps 1 to 3 done, with `APP` and `REPO` still set in the same terminal
 session.
@@ -180,11 +181,13 @@ gh secret set NEON_API_KEY --repo "$REPO"
 gh variable set NEON_PROJECT_ID --repo "$REPO" --body "$(node -p 'require("./.neon").projectId')"
 ```
 
-Push to any open PR (or re-run its **Preview** workflow). The PR gets a
-**View deployment** button and a comment with the link, updated on every
-deploy. Anything you do on the preview, swipes included, is wiped by the next
-preview deploy and never reaches production. Only PRs from branches of this
-repository deploy; PRs from forks never get the secrets.
+Create a `preview` label on the repository (once), then add it to any open PR
+you want to test (subsequent pushes to that PR redeploy automatically, and
+re-running the **Preview** workflow still works). The PR gets a **View
+deployment** button and a comment with the link, updated on every deploy.
+Anything you do on the preview, swipes included, is wiped by the next preview
+deploy and never reaches production. Only PRs from branches of this repository
+deploy; PRs from forks never get the secrets.
 
 ## Article embeddings (Voyage AI)
 
