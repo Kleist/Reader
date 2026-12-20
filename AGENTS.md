@@ -34,6 +34,7 @@ review on its own and safe to revert on its own.
 - `pnpm check`: Biome lint and format check, plus typecheck. Must pass.
 - `pnpm test`: Vitest unit and integration tests. Must pass.
 - `pnpm fix`: auto-fix formatting and lint.
+- `pnpm dev`: API server on :3000, restarted on change.
 
 ## Definition of done
 
@@ -59,4 +60,5 @@ review on its own and safe to revert on its own.
 
 ## Layout
 
+- `src/server/`: Hono API (Node). `app.ts` builds the app, `main.ts` starts it.
 - `src/shared/`: code used by server and web; no Node or DOM APIs.
