@@ -6,6 +6,8 @@ primary_region = "fra"  # next to Neon aws-eu-central-1 (Frankfurt)
 [deploy]
   release_command = "node dist/server/db/migrate.js"
 
+# Secrets, set with fly secrets set: DATABASE_URL, GITHUB_CLIENT_ID,
+# GITHUB_CLIENT_SECRET, SESSION_SECRET, ALLOWED_GITHUB_LOGIN.
 [env]
   PORT = "3000"
 

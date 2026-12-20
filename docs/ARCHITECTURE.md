@@ -58,8 +58,12 @@ The code is public; the owner's data is not.
 - Subscriptions, articles and feedback exist only in the database.
 - Secrets exist only as Fly and GitHub secrets.
 - Tests and previews use synthetic data, never a copy of production.
-- Single user: login with GitHub, allowlisted to the owner's account. No
-  endpoint touches personal data before that exists.
+- Single user: login with GitHub (OAuth web flow), allowlisted to the
+  owner's account by `ALLOWED_GITHUB_LOGIN`. The session is a signed,
+  HttpOnly cookie that expires after 30 days; there is no sessions table.
+- Every `/api/*` route needs a session, except `/api/health` and the login
+  flow under `/api/auth/*`. The guard is in `src/server/app.ts`, so a new
+  endpoint is private unless it is deliberately listed there.
 
 ## Workflow
 
