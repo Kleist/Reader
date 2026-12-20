@@ -14,7 +14,7 @@ import {
   type SwipeGesture,
   swipeThreshold,
 } from "./gestures.ts";
-import { shortcutFor } from "./shortcuts.ts";
+import { ariaKeysFor, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   article: ArticleCard;
@@ -240,7 +240,7 @@ export function QueueCard({ article, next, onRate }: Props) {
         <div className="flex justify-center gap-4">
           <button
             type="button"
-            aria-keyshortcuts="ArrowLeft h"
+            aria-keyshortcuts={ariaKeysFor("swipeLeft")}
             onClick={() => fling("swipeLeft")}
             className="flex-1 rounded-full border border-gray-700 px-5 py-2 font-medium text-gray-200 hover:bg-gray-800 md:flex-none"
           >
@@ -248,7 +248,7 @@ export function QueueCard({ article, next, onRate }: Props) {
           </button>
           <button
             type="button"
-            aria-keyshortcuts="ArrowRight l"
+            aria-keyshortcuts={ariaKeysFor("swipeRight")}
             onClick={() => fling("swipeRight")}
             className="flex-1 rounded-full bg-sky-600 px-5 py-2 font-medium text-white hover:bg-sky-500 md:flex-none"
           >

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shortcutFor } from "./shortcuts.ts";
+import { ariaKeysFor, shortcutFor } from "./shortcuts.ts";
 
 const press = (key: string, modifiers: Partial<Record<"shiftKey" | "ctrlKey", boolean>> = {}) =>
   shortcutFor({
@@ -33,5 +33,12 @@ describe("shortcutFor", () => {
     expect(press("x")).toBeNull();
     expect(press("L")).toBeNull();
     expect(press("l", { ctrlKey: true })).toBeNull();
+  });
+});
+
+describe("ariaKeysFor", () => {
+  it("lists the keys for each rating", () => {
+    expect(ariaKeysFor("swipeRight")).toBe("ArrowRight l");
+    expect(ariaKeysFor("swipeLeft")).toBe("ArrowLeft h");
   });
 });
