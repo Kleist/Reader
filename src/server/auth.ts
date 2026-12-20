@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AuthConfig } from "./env.ts";
 import { endSession, readSession, startSession } from "./session.ts";
@@ -47,6 +48,21 @@ async function fetchGithubLogin(config: AuthConfig, fetchFn: FetchFn, code: stri
   } catch {
     return undefined;
   }
+}
+
+/** Context of a route behind requireSession: `c.var.login` is the signed-in GitHub login. */
+export type SignedInEnv = { Variables: { login: string } };
+
+/** Lets a request through only with a valid session of the allowed account; 401 otherwise. */
+export function requireSession(config: AuthConfig) {
+  return createMiddleware<SignedInEnv>(async (c, next) => {
+    const login = await readSession(c, config.sessionSecret);
+    if (login === undefined || !isAllowedLogin(config, login)) {
+      return c.json({ error: "Not signed in" }, 401);
+    }
+    c.set("login", login);
+    await next();
+  });
 }
 
 /**
@@ -96,13 +112,7 @@ export function authRoutes(config: AuthConfig, fetchFn: FetchFn) {
     return c.body(null, 204);
   });
 
-  app.get("/me", async (c) => {
-    const login = await readSession(c, config.sessionSecret);
-    if (login === undefined || !isAllowedLogin(config, login)) {
-      return c.json({ error: "Not signed in" }, 401);
-    }
-    return c.json({ login });
-  });
+  app.get("/me", requireSession(config), (c) => c.json({ login: c.var.login }));
 
   return app;
 }
