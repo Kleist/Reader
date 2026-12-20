@@ -86,3 +86,24 @@ test("dragging sideways on a wide code block scrolls it instead of swiping", asy
   await expect(page.getByRole("article")).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
   await expect(page.getByText(`${left} left`)).toBeVisible();
 });
+
+test("swiping still works when an element inside the article overflows sideways", async ({
+  page,
+  hasTouch,
+}) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  // Simulate a wide un-wrapped element (e.g. a math equation or table) overflowing the scroller.
+  await page
+    .getByRole("article")
+    .getByTestId("article-content")
+    .evaluate((el) => {
+      const wide = document.createElement("div");
+      wide.style.width = "2000px";
+      wide.style.height = "10px";
+      el.append(wide);
+    });
+  await dragCard(page, hasTouch, { dx: 180 });
+  await expect(page.getByRole("heading", heading(second.title))).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText(`Liked and saved for later: ${first.title}`);
+});
