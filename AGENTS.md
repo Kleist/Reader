@@ -52,7 +52,7 @@ review on its own and safe to revert on its own.
 - `pnpm test`: Vitest unit and integration tests. Must pass.
 - `pnpm test:e2e`: Playwright, desktop and Android viewports.
 - `pnpm fix`: auto-fix formatting and lint.
-- `pnpm source:add feed <title> <url>` (or `lore <title> <list> <query>`, `hackernews <title>`): add a source; there is no web API for it.
+- `pnpm source:add feed <title> <url>` (or `lore <title> <list> <query>`, `hackernews <title>`): add a source from the CLI (including the `lore` query helper); sources can also be viewed, added, edited, and enabled/disabled in the app via `/api/sources` (behind `requireSession`).
 - `pnpm db:generate`: after any change to `src/db/schema.ts`; commit the new file in `drizzle/`.
 - `pnpm dev`: server on :3000 and Vite on :5173. Needs `DATABASE_URL` (see `.env.example`).
 

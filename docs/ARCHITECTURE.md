@@ -59,9 +59,11 @@ descriptive `User-Agent`: lore.kernel.org refuses requests without one. Feeds
 are fetched with a conditional GET (the last `ETag` and `Last-Modified` are kept
 on the source), so an unchanged feed costs a 304 and no parsing.
 
-Sources are added from the command line with `pnpm source:add` (in production,
-`node dist/server/db/add-source.js` over `fly ssh console`), not through the web
-API, so subscriptions never pass through an endpoint before login exists.
+Sources can be viewed, added, edited, and enabled/disabled in the app via
+`/api/sources` behind GitHub login (there is no hard-delete, so rated articles
+survive). They can also be added from the command line with `pnpm source:add`
+(in production, `node dist/server/db/add-source.js` over `fly ssh console`),
+including the `lore` helper for building search-feed URLs.
 
 ## Ranking
 
