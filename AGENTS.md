@@ -29,6 +29,23 @@ review on its own and safe to revert on its own.
 - **Pull requests are merged without squashing** (rebase or merge commit), so
   the commits survive on `main`.
 
+## Pull requests
+
+- **Open every PR as a draft**, so the owner does not review or merge it
+  before the conditions below hold.
+- **Mark it ready for review only when all of these hold:**
+  1. CI has been seen passing on the PR's latest commit.
+  2. Another AI has reviewed it: a different agent or reviewer bot, such as a
+     fresh subagent with no context from the author, never the author
+     reviewing its own work. Post its findings on the PR as an `[AI Review]`
+     comment so they are visible. Fixes that only address its findings need
+     no second review; anything beyond them does.
+  3. Every review finding or comment is addressed (fixed, or answered) or
+     waiting on the owner's input, with a PR reply that says so.
+- Until then it stays a draft, even if the work looks finished. If a ready PR
+  gets red CI or new AI-review findings, convert it back to draft. The
+  owner's own comments do not send it back.
+
 ## Commands
 
 - `pnpm check`: Biome lint and format check, plus typecheck. Must pass.
