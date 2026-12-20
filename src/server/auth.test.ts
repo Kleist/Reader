@@ -1,6 +1,7 @@
+import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import { createApp } from "./app.ts";
-import type { FetchFn } from "./auth.ts";
+import { type FetchFn, requireSession, type SignedInEnv } from "./auth.ts";
 import type { AuthConfig } from "./env.ts";
 
 const auth: AuthConfig = {
@@ -151,5 +152,50 @@ describe("GitHub login", () => {
     });
     expect(res.status).toBe(403);
     expect(res.headers.get("set-cookie")).toBeNull();
+  });
+});
+
+describe("requireSession", () => {
+  function privateApp() {
+    const app = new Hono<SignedInEnv>();
+    app.get("/private", requireSession(auth), (c) => c.json({ login: c.var.login }));
+    return app;
+  }
+
+  it("refuses a request without a session", async () => {
+    const res = await privateApp().request("/private");
+    expect(res.status).toBe(401);
+  });
+
+  it("lets the signed-in account through", async () => {
+    const { res: signedIn } = await signIn("octocat");
+    const res = await privateApp().request("/private", {
+      headers: { cookie: cookieHeader(signedIn) },
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ login: "octocat" });
+  });
+
+  it("refuses a tampered session", async () => {
+    const { res: signedIn } = await signIn("octocat");
+    // Keep the signature, change the signed value.
+    const tampered = cookieHeader(signedIn).replace("octocat", "mallory");
+    expect(tampered).toContain("mallory");
+    const res = await privateApp().request("/private", { headers: { cookie: tampered } });
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("API routes", () => {
+  it("are private unless public", async () => {
+    const { app, res: signedIn } = await signIn("octocat");
+    const cookie = cookieHeader(signedIn);
+    expect((await app.request("/api/anything")).status).toBe(401);
+    expect((await app.request("/api/anything", { headers: { cookie } })).status).toBe(404);
+  });
+
+  it("keep health public", async () => {
+    const res = await createApp({ auth }).request("/api/health");
+    expect(res.status).toBe(200);
   });
 });

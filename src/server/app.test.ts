@@ -17,9 +17,14 @@ describe("app", () => {
     expect(await res.json()).toEqual({ ok: true });
   });
 
-  it("returns 404 JSON for unknown API routes", async () => {
+  it("keeps unknown API routes private", async () => {
     const res = await createApp({ auth }).request("/api/does-not-exist");
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: "Not signed in" });
+  });
+
+  it("does not guard the web app", async () => {
+    const res = await createApp({ auth }).request("/");
     expect(res.status).toBe(404);
-    expect(await res.json()).toEqual({ error: "Not found" });
   });
 });

@@ -1,15 +1,18 @@
 import { Hono } from "hono";
+import { except } from "hono/combine";
 import { csrf } from "hono/csrf";
-import { authRoutes, type FetchFn } from "./auth.ts";
+import { authRoutes, type FetchFn, requireSession, type SignedInEnv } from "./auth.ts";
 import type { AuthConfig } from "./env.ts";
 
 export type AppConfig = { auth: AuthConfig; fetch?: FetchFn };
 
 export function createApp(config: AppConfig) {
-  const app = new Hono();
+  const app = new Hono<SignedInEnv>();
   // Refuses cross-site form-style POSTs (which skip CORS preflight), e.g. a hidden form
   // on another site posting to /api/auth/logout. Same-origin fetches pass via Sec-Fetch-Site.
   app.use("/api/*", csrf());
+  // Private by default: every API route needs a session unless listed here.
+  app.use("/api/*", except(["/api/health", "/api/auth/*"], requireSession(config.auth)));
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api/auth", authRoutes(config.auth, config.fetch ?? fetch));
   // Registered after all API routes and before the production SPA fallback in main.ts,
