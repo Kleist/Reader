@@ -186,6 +186,33 @@ deploy. Anything you do on the preview, swipes included, is wiped by the next
 preview deploy and never reaches production. Only PRs from branches of this
 repository deploy; PRs from forks never get the secrets.
 
+## Article embeddings (Voyage AI)
+
+Ranking needs an embedding of every article, from Voyage AI. Without the key
+Reader still works, newest first, and logs `VOYAGE_API_KEY is not set`.
+
+1. Sign up at <https://dashboard.voyageai.com>, add a payment method, and
+   create an API key. The first 200M tokens of `voyage-4-lite` are free, but
+   accounts without a payment method get rate limits too low for a batch.
+2. Turn off data collection for model training in the organization's
+   settings before sending anything. Voyage's terms let it use API inputs to
+   improve its models unless you opt out, and the inputs are your articles.
+   Voyage is now part of MongoDB; their page [Manage data collection for
+Voyage AI model training](https://www.mongodb.com/docs/atlas/tutorial/manage-organization-settings/#manage-data-collection-for-voyage-ai-model-training)
+   has the current steps.
+3. Set the key as a secret; this restarts the app:
+
+```sh
+read -r -s -p "Voyage API key: " VOYAGE_API_KEY; echo
+fly secrets set --app "$APP" VOYAGE_API_KEY="$VOYAGE_API_KEY"
+fly logs --app "$APP" --no-tail | grep embed   # "embed: N articles embedded" after the next fetch
+```
+
+Each run embeds up to 640 articles, so a large backlog takes a few runs. If
+you set up previews (step 7), set the same secret on `$STAGING_APP` to try
+ranking changes there: the staging branch is reset from production,
+embeddings included, so it only embeds articles fetched since the reset.
+
 ## Local development (optional)
 
 A separate Neon branch keeps development data away from production, and a

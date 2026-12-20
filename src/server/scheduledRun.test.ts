@@ -1,0 +1,72 @@
+import { eq } from "drizzle-orm";
+import { afterAll, describe, expect, it } from "vitest";
+import { createDb, type Tx } from "../db/client.ts";
+import { inRollback } from "../db/rollback.ts";
+import { articleEmbeddings, articles, EMBEDDING_DIMENSIONS, sources } from "../db/schema.ts";
+import type { Embed } from "./embeddings/voyage.ts";
+import { createScheduledRun } from "./scheduledRun.ts";
+
+const url = process.env.DATABASE_URL;
+
+/** Every feed answers 304 Not Modified, so fetching adds nothing and needs no network. */
+const notModified = async () => new Response(null, { status: 304 });
+
+function recordingLog() {
+  const errors: unknown[][] = [];
+  return { log: { info: () => {}, error: (...args: unknown[]) => errors.push(args) }, errors };
+}
+
+const embed: Embed = async (texts) =>
+  texts.map(() => Array.from({ length: EMBEDDING_DIMENSIONS }, () => 0.5));
+
+describe.runIf(url)("createScheduledRun", () => {
+  const { db, sql } = createDb(url ?? "");
+  afterAll(() => sql.end());
+
+  async function addArticle(tx: Tx) {
+    const [source] = await tx
+      .insert(sources)
+      .values({ kind: "feed", title: "scheduled", url: "https://example.com/scheduled" })
+      .returning({ id: sources.id });
+    if (!source) throw new Error("no source");
+    const [article] = await tx
+      .insert(articles)
+      .values({ sourceId: source.id, externalId: "scheduled", title: "Scheduled" })
+      .returning({ id: articles.id });
+    if (!article) throw new Error("no article");
+    return article.id;
+  }
+
+  const embeddingOf = (tx: Tx, id: number) =>
+    tx.select().from(articleEmbeddings).where(eq(articleEmbeddings.articleId, id));
+
+  it("embeds new articles after fetching", async () => {
+    await inRollback(db, async (tx) => {
+      const id = await addArticle(tx);
+      const { log } = recordingLog();
+      await createScheduledRun(tx, notModified, { embed, model: "fake" }, log)();
+      expect(await embeddingOf(tx, id)).toHaveLength(1);
+    });
+  });
+
+  it("only fetches without an embedding key", async () => {
+    await inRollback(db, async (tx) => {
+      const id = await addArticle(tx);
+      const { log } = recordingLog();
+      await createScheduledRun(tx, notModified, undefined, log)();
+      expect(await embeddingOf(tx, id)).toEqual([]);
+    });
+  });
+
+  it("logs a failed embed as an embed failure", async () => {
+    await inRollback(db, async (tx) => {
+      await addArticle(tx);
+      const { log, errors } = recordingLog();
+      const failing: Embed = async () => {
+        throw new Error("Voyage HTTP 503");
+      };
+      await createScheduledRun(tx, notModified, { embed: failing, model: "fake" }, log)();
+      expect(errors).toContainEqual(["embed: run failed:", new Error("Voyage HTTP 503")]);
+    });
+  });
+});

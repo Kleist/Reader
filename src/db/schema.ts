@@ -11,6 +11,7 @@ import {
   text,
   timestamp,
   uniqueIndex,
+  vector,
 } from "drizzle-orm/pg-core";
 import { gestures } from "../shared/feedback.ts";
 
@@ -82,3 +83,20 @@ export const feedbackEvents = pgTable(
     check("feedback_events_label", sql`${t.label} in (-1, 1)`),
   ],
 );
+
+/** Length of every stored embedding; the embedding model is asked for exactly this many. */
+export const EMBEDDING_DIMENSIONS = 1024;
+
+/**
+ * One embedding per article: its position in the embedding model's space, the
+ * main input of the preference model. `model` names what produced it, so a
+ * change of model can tell old embeddings from new ones.
+ */
+export const articleEmbeddings = pgTable("article_embeddings", {
+  articleId: bigint({ mode: "number" })
+    .primaryKey()
+    .references(() => articles.id, { onDelete: "cascade" }),
+  model: text().notNull(),
+  embedding: vector({ dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+  createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});

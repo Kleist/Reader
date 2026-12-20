@@ -60,3 +60,8 @@ export function fetchIntervalMinutes(env: NodeJS.ProcessEnv = process.env): numb
   }
   return parsed.data;
 }
+
+/** Voyage AI API key for article embeddings; unset or blank means articles are not embedded. */
+export function voyageApiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  return env.VOYAGE_API_KEY?.trim() || undefined;
+}

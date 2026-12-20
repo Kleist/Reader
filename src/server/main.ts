@@ -2,9 +2,10 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createDb } from "../db/client.ts";
 import { createApp } from "./app.ts";
-import { fetchIntervalMinutes, loadAuthConfig } from "./env.ts";
-import { fetchAllSources } from "./fetchers/run.ts";
+import { createVoyageEmbed, VOYAGE_MODEL } from "./embeddings/voyage.ts";
+import { fetchIntervalMinutes, loadAuthConfig, voyageApiKey } from "./env.ts";
 import { startScheduler } from "./fetchers/scheduler.ts";
+import { createScheduledRun } from "./scheduledRun.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
 const db = databaseUrl ? createDb(databaseUrl).db : undefined;
@@ -16,8 +17,17 @@ if (process.env.NODE_ENV === "production") {
 }
 
 const intervalMinutes = fetchIntervalMinutes();
+const voyageKey = voyageApiKey();
+const embedding = voyageKey
+  ? { embed: createVoyageEmbed(voyageKey, fetch), model: VOYAGE_MODEL }
+  : undefined;
+if (!embedding) console.warn("VOYAGE_API_KEY is not set, so articles are not embedded");
 if (db) {
-  startScheduler(() => fetchAllSources(db, fetch, console), intervalMinutes * 60_000, console);
+  startScheduler(
+    createScheduledRun(db, fetch, embedding, console),
+    intervalMinutes * 60_000,
+    console,
+  );
 } else {
   console.warn("DATABASE_URL is not set, so sources are not fetched and the queue is not served");
 }
