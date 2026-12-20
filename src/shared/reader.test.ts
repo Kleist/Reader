@@ -1,0 +1,36 @@
+import { describe, expect, it } from "vitest";
+import { type ArticleCard, createMemoryReaderClient } from "./reader.ts";
+
+function article(id: number): ArticleCard {
+  return {
+    id,
+    title: `Article ${id}`,
+    sourceTitle: "Example feed",
+    author: null,
+    url: null,
+    publishedAt: null,
+    contentHtml: "<p>Text</p>",
+  };
+}
+
+describe("createMemoryReaderClient", () => {
+  it("returns the articles in their given order", async () => {
+    const { client } = createMemoryReaderClient([article(2), article(1)]);
+    expect((await client.fetchQueue()).map((a) => a.id)).toEqual([2, 1]);
+  });
+
+  it("records feedback and drops rated articles from the queue", async () => {
+    const { client, sent } = createMemoryReaderClient([article(1), article(2)]);
+    await client.sendFeedback({ articleId: 1, gesture: "swipeLeft" });
+    expect(sent).toEqual([{ articleId: 1, gesture: "swipeLeft" }]);
+    expect((await client.fetchQueue()).map((a) => a.id)).toEqual([2]);
+  });
+
+  it("rejects feedback for an unknown article", async () => {
+    const { client, sent } = createMemoryReaderClient([article(1)]);
+    await expect(client.sendFeedback({ articleId: 9, gesture: "swipeRight" })).rejects.toThrow(
+      "Unknown article 9",
+    );
+    expect(sent).toEqual([]);
+  });
+});
