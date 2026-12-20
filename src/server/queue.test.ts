@@ -333,6 +333,26 @@ describe.runIf(url)("reading queue", () => {
     });
   });
 
+  it("removes saved articles from the reading list when marked read or dismissed", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "reading-list-actions");
+      const now = Date.now();
+      const markedRead = await addArticle(tx, source, "marked-read", new Date(now));
+      const dismissed = await addArticle(tx, source, "dismissed", new Date(now - 1000));
+      const kept = await addArticle(tx, source, "kept", new Date(now - 2000));
+      await recordFeedback(tx, { articleId: markedRead, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: dismissed, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: kept, gesture: "swipeRight" });
+
+      await recordFeedback(tx, { articleId: markedRead, gesture: "scrolledToEnd" });
+      await recordFeedback(tx, { articleId: dismissed, gesture: "swipeLeft" });
+
+      const list = await loadReadingList(tx);
+      const mine = list.filter((a) => a.sourceTitle === "reading-list-actions").map((a) => a.id);
+      expect(mine).toEqual([kept]);
+    });
+  });
+
   it("serves the reading list over the API when signed in", async () => {
     const cookie = await sessionCookie();
     await inRollback(db, async (tx) => {

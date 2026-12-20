@@ -149,7 +149,10 @@ export async function recordFeedback(db: Executor, request: FeedbackRequest): Pr
       await tx
         .update(articles)
         .set({
-          ...(feedback.markRead && { readAt: sql`coalesce(${articles.readAt}, now())` }),
+          ...(feedback.markRead && {
+            readAt: sql`coalesce(${articles.readAt}, now())`,
+            readLater: false,
+          }),
           ...(feedback.readLater && { readLater: true }),
         })
         .where(eq(articles.id, article.id));

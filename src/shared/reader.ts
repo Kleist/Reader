@@ -88,8 +88,11 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
       known(request.articleId);
       sent.push(request);
       rated.add(request.articleId);
-      if (feedbackFor(request.gesture).readLater) {
+      const feedback = feedbackFor(request.gesture);
+      if (feedback.readLater) {
         readLater.add(request.articleId);
+      } else if (feedback.markRead) {
+        readLater.delete(request.articleId);
       }
     },
     async undoFeedback(request) {

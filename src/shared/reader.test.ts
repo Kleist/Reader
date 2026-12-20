@@ -53,4 +53,16 @@ describe("createMemoryReaderClient", () => {
     await client.undoFeedback({ articleId: 1 });
     expect(await client.fetchReadingList()).toEqual([]);
   });
+
+  it("removes saved articles from the reading list when marked read or dismissed", async () => {
+    const { client } = createMemoryReaderClient([article(1), article(2), article(3)]);
+    await client.sendFeedback({ articleId: 1, gesture: "swipeRight" });
+    await client.sendFeedback({ articleId: 2, gesture: "swipeRight" });
+    await client.sendFeedback({ articleId: 3, gesture: "swipeRight" });
+
+    await client.sendFeedback({ articleId: 1, gesture: "scrolledToEnd" });
+    await client.sendFeedback({ articleId: 2, gesture: "swipeLeft" });
+
+    expect((await client.fetchReadingList()).map((a) => a.id)).toEqual([3]);
+  });
 });
