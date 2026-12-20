@@ -20,6 +20,15 @@ export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(u
       if (res.status === 401) throw new SignedOutError();
       if (!res.ok) throw new Error(`POST /api/feedback failed: ${res.status}`);
     },
+    async undoFeedback(request) {
+      const res = await fetchFn("/api/feedback/undo", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(request),
+      });
+      if (res.status === 401) throw new SignedOutError();
+      if (!res.ok) throw new Error(`POST /api/feedback/undo failed: ${res.status}`);
+    },
   };
   return client;
 }

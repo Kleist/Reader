@@ -40,30 +40,46 @@ export class SignedOutError extends Error {
   }
 }
 
-/** Both methods reject with SignedOutError when the session is gone. */
+/** Every method rejects with SignedOutError when the session is gone. */
 export interface ReaderClient {
   /** Unrated articles, best first. */
   fetchQueue(): Promise<ArticleCard[]>;
   sendFeedback(request: FeedbackRequest): Promise<void>;
+  /** Cancels the article's latest rating, which puts it back in the queue. */
+  undoFeedback(request: UndoRequest): Promise<void>;
 }
 
 /**
  * A ReaderClient over a fixed list of articles, for development and tests
- * of the reading view. Rated articles leave the queue.
+ * of the reading view. Rated articles leave the queue; undone ones come back.
  */
 export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
   const sent: FeedbackRequest[] = [];
+  const undone: UndoRequest[] = [];
+  const rated = new Set<number>();
+  const known = (articleId: number) => {
+    if (!articles.some((article) => article.id === articleId)) {
+      throw new Error(`Unknown article ${articleId}`);
+    }
+  };
   const client: ReaderClient = {
     async fetchQueue() {
-      const rated = new Set(sent.map((request) => request.articleId));
       return articles.filter((article) => !rated.has(article.id));
     },
     async sendFeedback(request) {
-      if (!articles.some((article) => article.id === request.articleId)) {
-        throw new Error(`Unknown article ${request.articleId}`);
-      }
+      known(request.articleId);
       sent.push(request);
+      rated.add(request.articleId);
+    },
+    async undoFeedback(request) {
+      known(request.articleId);
+      undone.push(request);
+      rated.delete(request.articleId);
     },
   };
-  return { client, sent: sent as readonly FeedbackRequest[] };
+  return {
+    client,
+    sent: sent as readonly FeedbackRequest[],
+    undone: undone as readonly UndoRequest[],
+  };
 }
