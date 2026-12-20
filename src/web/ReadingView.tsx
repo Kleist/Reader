@@ -16,6 +16,9 @@ const REFILL_AT = 3;
 
 type Problem = { message: string; signIn?: boolean };
 
+/** A rating given in this visit, kept so it can be undone. */
+type Rating = { article: ArticleCard };
+
 function problemFrom(cause: unknown, message: string): Problem {
   console.error(cause);
   return cause instanceof SignedOutError
@@ -36,19 +39,13 @@ export function ReadingView({ client, account }: Props) {
   const rated = useRef(new Set<number>());
   const loading = useRef(false);
   const [helpOpen, setHelpOpen] = useState(false);
-
-  // A layout effect, like QueueCard's shortcuts, so "?" works as soon as the view shows.
-  useLayoutEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (shortcutFor(e)?.kind !== "help") return;
-      // "?" inside the open help closes it; elsewhere a text field may want the character.
-      if (!isDialogOpen() && isForOtherUse(e.target)) return;
-      e.preventDefault();
-      setHelpOpen((open) => !open);
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  const history = useRef<Rating[]>([]);
+  // Ratings and undos go to the server one at a time, in order: an undo must
+  // never overtake the rating it cancels, nor a rating given after it.
+  const outbox = useRef<Promise<void>>(Promise.resolve());
+  // A swipe still animating off screen, which undo finishes first.
+  const flying = useRef<(() => void) | null>(null);
+  const [canUndo, setCanUndo] = useState(false);
 
   const refill = useCallback(() => {
     if (loading.current) return;
@@ -75,6 +72,12 @@ export function ReadingView({ client, account }: Props) {
     if (left === undefined || left === REFILL_AT || left === 0) refill();
   }, [left, refill]);
 
+  const send = useCallback((request: () => Promise<void>) => {
+    const sent = outbox.current.then(request);
+    outbox.current = sent.catch(() => {});
+    return sent;
+  }, []);
+
   const rate = useCallback(
     (article: ArticleCard, gesture: Gesture) => {
       // Each article is rated once, even if a swipe and a scroll race.
@@ -82,15 +85,55 @@ export function ReadingView({ client, account }: Props) {
       rated.current.add(article.id);
       setQueue((q) => q?.filter((a) => a.id !== article.id) ?? null);
       setAnnouncement(`${describe(feedbackFor(gesture))}: ${article.title}`);
-      client.sendFeedback({ articleId: article.id, gesture }).catch((cause: unknown) => {
-        // Put the article back so the rating is not lost and can be given again.
-        rated.current.delete(article.id);
-        setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
-        setProblem(problemFrom(cause, `Could not save your rating of “${article.title}”.`));
-      });
+      const rating: Rating = { article };
+      history.current.push(rating);
+      send(() => client.sendFeedback({ articleId: article.id, gesture })).catch(
+        (cause: unknown) => {
+          // Put the article back so the rating is not lost and can be given again.
+          history.current = history.current.filter((r) => r !== rating);
+          setCanUndo(history.current.length > 0);
+          rated.current.delete(article.id);
+          setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
+          setProblem(problemFrom(cause, `Could not save your rating of “${article.title}”.`));
+        },
+      );
+      setCanUndo(true);
     },
-    [client],
+    [client, send],
   );
+
+  /** Takes back the latest rating of this visit; repeat to go further back. */
+  const undo = useCallback(() => {
+    // A swipe still on its way out is the latest rating: finish it, then undo it.
+    flying.current?.();
+    const rating = history.current.pop();
+    setCanUndo(history.current.length > 0);
+    if (!rating) return;
+    const { article } = rating;
+    rated.current.delete(article.id);
+    setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
+    setAnnouncement(`Undone: ${article.title}`);
+    send(() => client.undoFeedback({ articleId: article.id })).catch((cause: unknown) => {
+      setProblem(problemFrom(cause, `Could not undo your rating of “${article.title}”.`));
+    });
+  }, [client, send]);
+
+  // A layout effect, like QueueCard's shortcuts, so keys work as soon as the view shows.
+  useLayoutEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      const kind = shortcutFor(e)?.kind;
+      if (kind !== "help" && kind !== "undo") return;
+      // "?" inside the open help closes it; elsewhere a text field may want the character.
+      if (kind === "undo" ? isForOtherUse(e.target) : !isDialogOpen() && isForOtherUse(e.target)) {
+        return;
+      }
+      e.preventDefault();
+      if (kind === "undo") undo();
+      else setHelpOpen((open) => !open);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [undo]);
 
   const current = queue?.[0];
 
@@ -100,6 +143,16 @@ export function ReadingView({ client, account }: Props) {
         <h1 className="text-lg font-semibold">Reader</h1>
         <div className="flex items-center gap-4">
           {queue && <span className="text-sm text-gray-400">{queue.length} left</span>}
+          {canUndo && (
+            <button
+              type="button"
+              aria-keyshortcuts="u"
+              onClick={undo}
+              className="rounded-full border border-gray-700 px-3 py-0.5 text-sm text-gray-300 hover:bg-gray-800"
+            >
+              Undo
+            </button>
+          )}
           <button
             type="button"
             aria-keyshortcuts="?"
@@ -133,6 +186,7 @@ export function ReadingView({ client, account }: Props) {
           article={current}
           next={queue?.[1]}
           onRate={(gesture) => rate(current, gesture)}
+          flying={flying}
         />
       ) : (
         <main className="relative flex-1 overflow-hidden">

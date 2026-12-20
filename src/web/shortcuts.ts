@@ -2,7 +2,10 @@ import type { SwipeGesture } from "./gestures.ts";
 
 /** What a desktop keyboard shortcut in the reading view does. */
 export type Shortcut =
-  { kind: "rate"; gesture: SwipeGesture } | { kind: "scroll"; pages: number } | { kind: "help" };
+  | { kind: "rate"; gesture: SwipeGesture }
+  | { kind: "scroll"; pages: number }
+  | { kind: "undo" }
+  | { kind: "help" };
 
 type Key = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">;
 
@@ -49,6 +52,7 @@ export const shortcutList: readonly ShortcutEntry[] = [
     description: "Scroll up a page",
     action: { kind: "scroll", pages: -PAGE },
   },
+  { keys: [{ key: "u" }], description: "Undo the last rating", action: { kind: "undo" } },
   { keys: [{ key: "?" }], description: "Show or hide this help", action: { kind: "help" } },
 ];
 
