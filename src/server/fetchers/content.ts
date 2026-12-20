@@ -1,3 +1,5 @@
+import { lookup as dnsLookup } from "node:dns/promises";
+import { BlockList, isIP } from "node:net";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { type Fetch, USER_AGENT } from "./http.ts";
@@ -7,45 +9,110 @@ const ACCEPT = "text/html, application/xhtml+xml;q=0.9";
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
-const TIMEOUT_MS = 30_000;
+const TIMEOUT_MS = 15_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
-function isPrivateIpv4(host: string): boolean {
-  const parts = host.split(".");
-  if (parts.length !== 4 || !parts.every((p) => /^\d{1,3}$/.test(p))) return false;
-  const nums = parts.map(Number);
-  if (nums.some((n) => n > 255)) return false;
-  const [a = 0, b = 0] = nums;
-  return (
-    a === 0 ||
-    a === 10 ||
-    a === 127 ||
-    (a === 100 && b >= 64 && b <= 127) ||
-    (a === 169 && b === 254) ||
-    (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168) ||
-    a >= 224
-  );
+export type ResolvedAddress = { address: string; family: number };
+export type HostLookup = (hostname: string) => Promise<ResolvedAddress[]>;
+
+const defaultLookup: HostLookup = (hostname) => dnsLookup(hostname, { all: true, verbatim: true });
+
+const BLOCKED_IPV4 = new BlockList();
+BLOCKED_IPV4.addSubnet("0.0.0.0", 8, "ipv4");
+BLOCKED_IPV4.addSubnet("10.0.0.0", 8, "ipv4");
+BLOCKED_IPV4.addSubnet("100.64.0.0", 10, "ipv4");
+BLOCKED_IPV4.addSubnet("127.0.0.0", 8, "ipv4");
+BLOCKED_IPV4.addSubnet("169.254.0.0", 16, "ipv4");
+BLOCKED_IPV4.addSubnet("172.16.0.0", 12, "ipv4");
+BLOCKED_IPV4.addSubnet("192.0.0.0", 24, "ipv4");
+BLOCKED_IPV4.addSubnet("192.0.2.0", 24, "ipv4");
+BLOCKED_IPV4.addSubnet("192.168.0.0", 16, "ipv4");
+BLOCKED_IPV4.addSubnet("198.18.0.0", 15, "ipv4");
+BLOCKED_IPV4.addSubnet("198.51.100.0", 24, "ipv4");
+BLOCKED_IPV4.addSubnet("203.0.113.0", 24, "ipv4");
+BLOCKED_IPV4.addSubnet("224.0.0.0", 4, "ipv4");
+BLOCKED_IPV4.addSubnet("240.0.0.0", 4, "ipv4");
+
+const BLOCKED_IPV6 = new BlockList();
+BLOCKED_IPV6.addAddress("::", "ipv6");
+BLOCKED_IPV6.addAddress("::1", "ipv6");
+BLOCKED_IPV6.addSubnet("64:ff9b:1::", 48, "ipv6");
+BLOCKED_IPV6.addSubnet("2001::", 32, "ipv6");
+BLOCKED_IPV6.addSubnet("fc00::", 7, "ipv6");
+BLOCKED_IPV6.addSubnet("fe80::", 10, "ipv6");
+BLOCKED_IPV6.addSubnet("ff00::", 8, "ipv6");
+
+function expandIpv6(address: string): number[] | null {
+  let normalized = address.toLowerCase();
+  const zoneIndex = normalized.indexOf("%");
+  if (zoneIndex !== -1) normalized = normalized.slice(0, zoneIndex);
+
+  const lastColon = normalized.lastIndexOf(":");
+  if (normalized.includes(".") && lastColon !== -1) {
+    const ipv4 = normalized.slice(lastColon + 1);
+    const octets = ipv4.split(".").map(Number);
+    if (octets.length !== 4 || octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+      return null;
+    }
+    const [a = 0, b = 0, c = 0, d = 0] = octets;
+    const high = ((a << 8) | b).toString(16);
+    const low = ((c << 8) | d).toString(16);
+    normalized = `${normalized.slice(0, lastColon + 1)}${high}:${low}`;
+  }
+
+  const parts = normalized.split("::");
+  if (parts.length > 2) return null;
+  const left = parts[0] ? parts[0].split(":") : [];
+  const right = parts.length === 2 && parts[1] ? parts[1].split(":") : [];
+  const missing = 8 - left.length - right.length;
+  if (parts.length === 1 ? missing !== 0 : missing < 0) return null;
+
+  const full = [...left, ...Array<string>(missing).fill("0"), ...right];
+  if (full.length !== 8) return null;
+  const words = full.map((h) => Number.parseInt(h, 16));
+  if (words.some((w) => !Number.isInteger(w) || w < 0 || w > 0xffff)) return null;
+  return words;
 }
 
-function isPrivateIpv6(host: string): boolean {
-  const normalized = host.toLowerCase();
-  if (normalized === "::" || normalized === "::1") return true;
-  if (normalized.startsWith("::ffff:")) {
-    return isPrivateIpv4(normalized.slice("::ffff:".length));
+function hextetsToIpv4(high: number, low: number): string {
+  return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`;
+}
+
+function isBlockedIpv4(address: string): boolean {
+  return BLOCKED_IPV4.check(address, "ipv4");
+}
+
+function isBlockedIpv6(address: string): boolean {
+  const words = expandIpv6(address);
+  if (!words) return true;
+  if (BLOCKED_IPV6.check(address, "ipv6")) return true;
+
+  const [w0 = 0, w1 = 0, w2 = 0, w3 = 0, w4 = 0, w5 = 0, w6 = 0, w7 = 0] = words;
+  // IPv4-mapped (::ffff:0:0/96) and deprecated IPv4-compatible (::/96).
+  if (w0 === 0 && w1 === 0 && w2 === 0 && w3 === 0 && w4 === 0 && (w5 === 0xffff || w5 === 0)) {
+    return isBlockedIpv4(hextetsToIpv4(w6, w7));
   }
-  const first = Number.parseInt(normalized.split(":", 1)[0] || "0", 16);
-  if (!Number.isNaN(first)) {
-    // fc00::/7 (ULA), fe80::/10 (link-local), ff00::/8 (multicast).
-    if ((first & 0xfe00) === 0xfc00) return true;
-    if ((first & 0xffc0) === 0xfe80) return true;
-    if ((first & 0xff00) === 0xff00) return true;
+  // NAT64 well-known prefix (64:ff9b::/96).
+  if (w0 === 0x0064 && w1 === 0xff9b && w2 === 0 && w3 === 0 && w4 === 0 && w5 === 0) {
+    return isBlockedIpv4(hextetsToIpv4(w6, w7));
+  }
+  // 6to4 (2002::/16).
+  if (w0 === 0x2002) {
+    return isBlockedIpv4(hextetsToIpv4(w1, w2));
   }
   return false;
 }
 
-/** Rejects loopback, private, link-local, and internal hostnames before fetching untrusted URLs. */
-function isAllowedUrl(raw: string): string | null {
+/** True when `address` is a loopback, private, link-local, multicast or reserved IP. */
+export function isBlockedIp(address: string): boolean {
+  const family = isIP(address);
+  if (family === 4) return isBlockedIpv4(address);
+  if (family === 6) return isBlockedIpv6(address);
+  return true;
+}
+
+/** Rejects loopback, private, link-local, and internal hosts before fetching untrusted URLs. */
+async function isAllowedUrl(raw: string, lookup: HostLookup): Promise<string | null> {
   const safe = httpUrl(raw);
   if (!safe) return null;
   const hostname = new URL(safe).hostname.toLowerCase().replace(/\.$/, "");
@@ -60,7 +127,18 @@ function isAllowedUrl(raw: string): string | null {
   }
   const unwrapped =
     hostname.startsWith("[") && hostname.endsWith("]") ? hostname.slice(1, -1) : hostname;
-  if (isPrivateIpv4(unwrapped) || isPrivateIpv6(unwrapped)) return null;
+  if (isIP(unwrapped) !== 0) {
+    return isBlockedIp(unwrapped) ? null : safe;
+  }
+  let addresses: ResolvedAddress[];
+  try {
+    addresses = await lookup(hostname);
+  } catch {
+    return null;
+  }
+  if (addresses.length === 0 || addresses.some((entry) => isBlockedIp(entry.address))) {
+    return null;
+  }
   return safe;
 }
 
@@ -110,6 +188,15 @@ function decodeHtml(bytes: Uint8Array, contentType: string | null): string {
   }
 }
 
+function resolveBaseHref(existingHref: string | null, pageUrl: string): string | null {
+  if (!existingHref) return null;
+  try {
+    return httpUrl(new URL(existingHref, pageUrl).href);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Extracts the main readable article HTML from a full web page using Readability.
  * Returns null when no article content can be extracted or parsing fails.
@@ -118,8 +205,12 @@ export function extractArticleContent(html: string, url: string): string | null 
   try {
     const { document } = parseHTML(html);
     const existingBase = document.querySelector("base[href]");
-    const existingHref = existingBase?.getAttribute("href") ?? undefined;
-    if (!existingBase || !httpUrl(existingHref)) {
+    const resolvedBase = existingBase
+      ? resolveBaseHref(existingBase.getAttribute("href"), url)
+      : null;
+    if (existingBase && resolvedBase) {
+      existingBase.setAttribute("href", resolvedBase);
+    } else {
       existingBase?.remove();
       const head = document.head ?? document.createElement("head");
       const base = document.createElement("base");
@@ -139,15 +230,17 @@ export function extractArticleContent(html: string, url: string): string | null 
 async function getWithRedirects(
   fetchFn: Fetch,
   startUrl: string,
+  lookup: HostLookup,
 ): Promise<{ response: Response; finalUrl: string } | null> {
   let currentUrl = startUrl;
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
-    const allowed = isAllowedUrl(currentUrl);
+    const allowed = await isAllowedUrl(currentUrl, lookup);
     if (!allowed) return null;
     const response = await fetchFn(allowed, {
       headers: { Accept: ACCEPT, "User-Agent": USER_AGENT },
       redirect: "manual",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal,
     });
     if (!REDIRECT_STATUSES.has(response.status)) {
       return { response, finalUrl: allowed };
@@ -165,9 +258,13 @@ async function getWithRedirects(
  * responses, missing Content-Type, oversized responses, blocked hosts/redirects,
  * HTTP/network errors or extraction failures.
  */
-export async function fetchArticleContent(fetchFn: Fetch, url: string): Promise<string | null> {
+export async function fetchArticleContent(
+  fetchFn: Fetch,
+  url: string,
+  lookup: HostLookup = defaultLookup,
+): Promise<string | null> {
   try {
-    const fetched = await getWithRedirects(fetchFn, url);
+    const fetched = await getWithRedirects(fetchFn, url, lookup);
     if (!fetched) return null;
     const { response, finalUrl } = fetched;
     if (!response.ok || response.status === 304) {
