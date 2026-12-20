@@ -46,7 +46,9 @@ never overlap and Neon can suspend in between. A failing source is logged with
 its id and skipped; only a successful fetch updates `last_fetched_at`.
 Re-fetching inserts only new articles (unique on source and external id) and
 never changes stored ones, so read state survives. Every request sends a
-descriptive `User-Agent`: lore.kernel.org refuses requests without one.
+descriptive `User-Agent`: lore.kernel.org refuses requests without one. Feeds
+are fetched with a conditional GET (the last `ETag` and `Last-Modified` are kept
+on the source), so an unchanged feed costs a 304 and no parsing.
 
 ## Ranking
 

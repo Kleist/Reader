@@ -27,6 +27,9 @@ export const sources = pgTable(
     /** Feed URL for kind=feed; ignored for kind=hackernews. */
     url: text(),
     enabled: boolean().notNull().default(true),
+    /** Validators from the last feed response, sent back for a conditional GET. */
+    etag: text(),
+    lastModified: text(),
     lastFetchedAt: timestamp({ withTimezone: true }),
     createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
   },

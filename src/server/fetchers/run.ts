@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { sources } from "../../db/schema.ts";
-import { fetchFeed } from "./feed.ts";
+import { type FeedValidators, fetchFeed } from "./feed.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
 import { type FetchedArticle, storeArticles } from "./store.ts";
@@ -9,20 +9,33 @@ import { type FetchedArticle, storeArticles } from "./store.ts";
 export type Logger = Pick<Console, "info" | "error">;
 type Source = typeof sources.$inferSelect;
 
-function read(fetchFn: Fetch, source: Source): Promise<FetchedArticle[]> {
+async function read(
+  fetchFn: Fetch,
+  source: Source,
+): Promise<{ articles: FetchedArticle[]; validators: FeedValidators }> {
   switch (source.kind) {
     case "feed":
       if (!source.url) throw new Error("feed source has no URL");
-      return fetchFeed(fetchFn, source.url);
+      return fetchFeed(fetchFn, source.url, {
+        etag: source.etag,
+        lastModified: source.lastModified,
+      });
     case "hackernews":
-      return fetchHackerNews(fetchFn);
+      return {
+        articles: await fetchHackerNews(fetchFn),
+        validators: { etag: null, lastModified: null },
+      };
   }
 }
 
 /** Fetches one source, stores its new articles and returns how many there were. */
 export async function fetchSource(db: Executor, fetchFn: Fetch, source: Source): Promise<number> {
-  const added = await storeArticles(db, source.id, await read(fetchFn, source));
-  await db.update(sources).set({ lastFetchedAt: new Date() }).where(eq(sources.id, source.id));
+  const { articles, validators } = await read(fetchFn, source);
+  const added = await storeArticles(db, source.id, articles);
+  await db
+    .update(sources)
+    .set({ ...validators, lastFetchedAt: new Date() })
+    .where(eq(sources.id, source.id));
   return added;
 }
 

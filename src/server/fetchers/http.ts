@@ -6,7 +6,7 @@ export const USER_AGENT = "Reader/0.1 (+https://github.com/Kleist/Reader)";
 /** A source that hangs must not hold up the run, nor the runs after it. */
 const TIMEOUT_MS = 30_000;
 
-/** GETs `url` and returns the response, or throws if it is not a 2xx. */
+/** GETs `url` and returns the response, or throws if it is neither a 2xx nor a 304. */
 export async function httpGet(
   fetchFn: Fetch,
   url: string,
@@ -18,6 +18,6 @@ export async function httpGet(
   });
   // No URL in the message: a feed URL can hold a private token or search query, and the
   // caller logs failures by source id.
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  if (!response.ok && response.status !== 304) throw new Error(`HTTP ${response.status}`);
   return response;
 }

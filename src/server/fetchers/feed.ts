@@ -14,10 +14,30 @@ type FeedItem = {
 
 const ACCEPT = "application/rss+xml, application/atom+xml, application/xml;q=0.9, text/xml;q=0.8";
 
-/** Downloads and parses the feed at `url`. */
-export async function fetchFeed(fetchFn: Fetch, url: string): Promise<FetchedArticle[]> {
-  const response = await httpGet(fetchFn, url, { Accept: ACCEPT });
-  return parseFeed(await decodeBody(response));
+/** HTTP validators of the last response, sent back so an unchanged feed is not re-sent. */
+export type FeedValidators = { etag: string | null; lastModified: string | null };
+
+/**
+ * Downloads and parses the feed at `url` with a conditional GET. When the server answers
+ * 304 Not Modified there are no articles and the validators are kept.
+ */
+export async function fetchFeed(
+  fetchFn: Fetch,
+  url: string,
+  validators: FeedValidators = { etag: null, lastModified: null },
+): Promise<{ articles: FetchedArticle[]; validators: FeedValidators }> {
+  const headers: Record<string, string> = { Accept: ACCEPT };
+  if (validators.etag) headers["If-None-Match"] = validators.etag;
+  if (validators.lastModified) headers["If-Modified-Since"] = validators.lastModified;
+  const response = await httpGet(fetchFn, url, headers);
+  if (response.status === 304) return { articles: [], validators };
+  return {
+    articles: parseFeed(await decodeBody(response)),
+    validators: {
+      etag: response.headers.get("ETag"),
+      lastModified: response.headers.get("Last-Modified"),
+    },
+  };
 }
 
 /**

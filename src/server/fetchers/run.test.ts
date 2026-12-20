@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createDb } from "../../db/client.ts";
 import { inRollback } from "../../db/rollback.ts";
 import { articles, sources } from "../../db/schema.ts";
 import type { Fetch } from "./http.ts";
-import { fetchAllSources, type Logger } from "./run.ts";
+import { fetchAllSources, fetchSource, type Logger } from "./run.ts";
 
 const url = process.env.DATABASE_URL;
 const atom = readFileSync(new URL("fixtures/atom.xml", import.meta.url), "utf8");
@@ -53,6 +53,57 @@ describe.runIf(url)("fetchAllSources", () => {
         .where(inArray(sources.id, ids))
         .orderBy(sources.id);
       expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false]);
+    });
+  });
+
+  it("stores the feed's ETag and sends it back on the next run", async () => {
+    await inRollback(db, async (tx) => {
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Blog", url: "https://blog.example.org/etag" })
+        .returning({ id: sources.id });
+      const conditional: (string | null)[] = [];
+      const fetchFn: Fetch = async (input, init) => {
+        const ifNoneMatch = new Headers(init?.headers).get("If-None-Match");
+        if (String(input) === "https://blog.example.org/etag") conditional.push(ifNoneMatch);
+        if (ifNoneMatch === '"v1"') return new Response(null, { status: 304 });
+        return new Response(atom, { headers: { ETag: '"v1"' } });
+      };
+      const log = { info: vi.fn<Logger["info"]>(), error: vi.fn<Logger["error"]>() };
+
+      await fetchAllSources(tx, fetchFn, log);
+      await fetchAllSources(tx, fetchFn, log);
+
+      expect(conditional).toEqual([null, '"v1"']);
+      const stored = await tx
+        .select({ etag: sources.etag })
+        .from(sources)
+        .where(inArray(sources.id, [source?.id ?? 0]));
+      expect(stored).toEqual([{ etag: '"v1"' }]);
+    });
+  });
+
+  it("a 304 does not write back a source edited during the fetch", async () => {
+    await inRollback(db, async (tx) => {
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Blog", url: "https://blog.example.org/304", etag: '"v1"' })
+        .returning();
+      if (!source) throw new Error("no source");
+      // The owner disables and renames the source while its fetch is in flight.
+      const fetchFn: Fetch = async () => {
+        await tx
+          .update(sources)
+          .set({ enabled: false, title: "Renamed" })
+          .where(eq(sources.id, source.id));
+        return new Response(null, { status: 304 });
+      };
+
+      await fetchSource(tx, fetchFn, source);
+
+      const [stored] = await tx.select().from(sources).where(eq(sources.id, source.id));
+      expect(stored).toMatchObject({ enabled: false, title: "Renamed", etag: '"v1"' });
+      expect(stored?.lastFetchedAt).not.toBeNull();
     });
   });
 });

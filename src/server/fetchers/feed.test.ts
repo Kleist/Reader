@@ -100,9 +100,28 @@ describe("fetchFeed", () => {
       requested.push(String(input));
       return new Response(fixture("atom.xml"));
     };
-    const fetched = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom");
+    const { articles } = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom");
     expect(requested).toEqual(["https://blog.example.org/feed.atom"]);
-    expect(fetched.map((a) => a.title)).toEqual(["Writing a parser", "Untitled thoughts"]);
+    expect(articles.map((a) => a.title)).toEqual(["Writing a parser", "Untitled thoughts"]);
+  });
+
+  it("sends back the validators and reads nothing when the feed is unchanged", async () => {
+    const etag = '"v1"';
+    const lastModified = "Thu, 10 Dec 2026 12:00:00 GMT";
+    const fetchFn: Fetch = async (_input, init) => {
+      const headers = new Headers(init?.headers);
+      if (headers.get("If-None-Match") === etag) return new Response(null, { status: 304 });
+      return new Response(fixture("atom.xml"), {
+        headers: { ETag: etag, "Last-Modified": lastModified },
+      });
+    };
+
+    const first = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom");
+    expect(first.articles).toHaveLength(2);
+    expect(first.validators).toEqual({ etag, lastModified });
+
+    const second = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom", first.validators);
+    expect(second).toEqual({ articles: [], validators: { etag, lastModified } });
   });
 });
 
