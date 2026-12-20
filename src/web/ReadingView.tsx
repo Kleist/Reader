@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Feedback, feedbackFor, type Gesture } from "../shared/feedback.ts";
 import { type ArticleCard, type ReaderClient, SignedOutError } from "../shared/reader.ts";
+import { VersionLink } from "./PreviewBanner.tsx";
 import { QueueCard } from "./QueueCard.tsx";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { isDialogOpen, isForOtherUse, shortcutFor } from "./shortcuts.ts";
@@ -143,7 +144,10 @@ export function ReadingView({ client, account, banner }: Props) {
     <div className="flex h-dvh flex-col overflow-hidden">
       {banner}
       <header className="flex items-center justify-between border-b border-gray-800 px-4 py-2">
-        <h1 className="text-lg font-semibold">Reader</h1>
+        <div className="flex items-baseline gap-2">
+          <h1 className="text-lg font-semibold">Reader</h1>
+          <VersionLink />
+        </div>
         <div className="flex items-center gap-4">
           {queue && <span className="text-sm text-gray-400">{queue.length} left</span>}
           {canUndo && (
