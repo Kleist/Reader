@@ -40,7 +40,7 @@ review on its own and safe to revert on its own.
 
 ## Definition of done
 
-1. `pnpm check` and `pnpm test` pass locally.
+1. `pnpm check` and `pnpm test` pass locally; CI is green.
 2. New behaviour has a test that would fail without the change.
 3. Schema changes have a generated migration. Never edit an applied migration.
 4. Commits follow the rules above, and the PR says why in its description.
