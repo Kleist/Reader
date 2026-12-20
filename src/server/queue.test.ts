@@ -1,0 +1,174 @@
+import { eq } from "drizzle-orm";
+import { Hono } from "hono";
+import { afterAll, describe, expect, it } from "vitest";
+import { createDb, type Executor } from "../db/client.ts";
+import { inRollback } from "../db/rollback.ts";
+import { articles, feedbackEvents, sources } from "../db/schema.ts";
+import { queueResponseSchema } from "../shared/reader.ts";
+import { createApp } from "./app.ts";
+import type { AuthConfig } from "./env.ts";
+import { loadQueue, recordFeedback } from "./queue.ts";
+import { startSession } from "./session.ts";
+
+const url = process.env.DATABASE_URL;
+
+const auth: AuthConfig = {
+  githubClientId: "test-client-id",
+  githubClientSecret: "test-client-secret",
+  sessionSecret: "s".repeat(32),
+  allowedGithubUserId: 583231,
+  secureCookies: true,
+};
+
+/** A valid session cookie for the allowed account, made the way the login callback makes one. */
+async function sessionCookie(): Promise<string> {
+  const res = await new Hono()
+    .get("/", async (c) => {
+      await startSession(
+        c,
+        { id: auth.allowedGithubUserId, login: "owner" },
+        {
+          secret: auth.sessionSecret,
+          secure: true,
+        },
+      );
+      return c.body(null);
+    })
+    .request("/");
+  return res.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(";")[0])
+    .join("; ");
+}
+
+async function addSource(db: Executor, title: string, enabled = true) {
+  const [source] = await db
+    .insert(sources)
+    .values({ kind: "feed", title, url: `https://example.com/${title}`, enabled })
+    .returning({ id: sources.id });
+  if (!source) throw new Error("no source");
+  return source.id;
+}
+
+async function addArticle(
+  db: Executor,
+  sourceId: number,
+  externalId: string,
+  publishedAt: Date | null,
+) {
+  const [article] = await db
+    .insert(articles)
+    .values({ sourceId, externalId, title: `Title ${externalId}`, publishedAt })
+    .returning({ id: articles.id });
+  if (!article) throw new Error("no article");
+  return article.id;
+}
+
+describe.runIf(url)("reading queue", () => {
+  const { db, sql } = createDb(url ?? "");
+  afterAll(() => sql.end());
+
+  // Dated in the future so other rows in a shared dev database can't push these past the limit.
+  it("lists unrated articles from enabled sources, newest first", async () => {
+    await inRollback(db, async (tx) => {
+      const on = await addSource(tx, "queue-on");
+      const off = await addSource(tx, "queue-off", false);
+      const old = await addArticle(tx, on, "old", new Date("2099-01-01T00:00:00Z"));
+      const recent = await addArticle(tx, on, "new", new Date("2099-03-01T00:00:00Z"));
+      const rated = await addArticle(tx, on, "rated", new Date("2099-02-01T00:00:00Z"));
+      await addArticle(tx, off, "disabled", new Date("2099-04-01T00:00:00Z"));
+      await recordFeedback(tx, { articleId: rated, gesture: "swipeLeft" });
+
+      const queue = await loadQueue(tx, 3);
+      expect(queue.map((a) => a.id).slice(0, 2)).toEqual([recent, old]);
+      expect(queue.some((a) => a.title === "Title disabled")).toBe(false);
+      expect(queue[0]).toMatchObject({
+        sourceTitle: "queue-on",
+        publishedAt: "2099-03-01T00:00:00.000Z",
+      });
+    });
+  });
+
+  it("stores each gesture with its label and applies it to the article", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "feedback");
+      const liked = await addArticle(tx, source, "liked", null);
+      const disliked = await addArticle(tx, source, "disliked", null);
+      const read = await addArticle(tx, source, "read", null);
+
+      expect(await recordFeedback(tx, { articleId: liked, gesture: "swipeRight" })).toBe(true);
+      expect(await recordFeedback(tx, { articleId: disliked, gesture: "swipeLeft" })).toBe(true);
+      expect(await recordFeedback(tx, { articleId: read, gesture: "scrolledToEnd" })).toBe(true);
+
+      const events = await tx
+        .select({
+          articleId: feedbackEvents.articleId,
+          gesture: feedbackEvents.gesture,
+          label: feedbackEvents.label,
+        })
+        .from(feedbackEvents)
+        .innerJoin(articles, eq(articles.id, feedbackEvents.articleId))
+        .where(eq(articles.sourceId, source));
+      expect(events).toHaveLength(3);
+      expect(events).toContainEqual({ articleId: liked, gesture: "swipeRight", label: 1 });
+      expect(events).toContainEqual({ articleId: disliked, gesture: "swipeLeft", label: -1 });
+      expect(events).toContainEqual({ articleId: read, gesture: "scrolledToEnd", label: 1 });
+
+      const rows = await tx
+        .select({ id: articles.id, readAt: articles.readAt, readLater: articles.readLater })
+        .from(articles)
+        .where(eq(articles.sourceId, source));
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      expect(byId.get(liked)).toMatchObject({ readAt: null, readLater: true });
+      expect(byId.get(disliked)?.readAt).toBeInstanceOf(Date);
+      expect(byId.get(read)).toMatchObject({ readLater: false });
+      expect(byId.get(read)?.readAt).toBeInstanceOf(Date);
+    });
+  });
+
+  it("stores nothing for an unknown article", async () => {
+    await inRollback(db, async (tx) => {
+      expect(await recordFeedback(tx, { articleId: 2 ** 40, gesture: "swipeRight" })).toBe(false);
+    });
+  });
+
+  it("serves the queue and takes feedback over the API when signed in", async () => {
+    const cookie = await sessionCookie();
+    await inRollback(db, async (tx) => {
+      const app = createApp({ auth, db: tx });
+      const source = await addSource(tx, "api");
+      const id = await addArticle(tx, source, "api", new Date("2099-01-01T00:00:00Z"));
+
+      const queue = await app.request("/api/queue", { headers: { cookie } });
+      expect(queue.status).toBe(200);
+      const body = queueResponseSchema.parse(await queue.json());
+      expect(body.articles[0]?.id).toBe(id);
+
+      const post = (payload: unknown) =>
+        app.request("/api/feedback", {
+          method: "POST",
+          headers: { cookie, "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+      expect((await post({ articleId: id, gesture: "swipeRight" })).status).toBe(204);
+      expect((await post({ articleId: id, gesture: "shrug" })).status).toBe(400);
+      expect((await post({ articleId: 2 ** 40, gesture: "swipeLeft" })).status).toBe(404);
+
+      const after = queueResponseSchema.parse(
+        await (await app.request("/api/queue", { headers: { cookie } })).json(),
+      );
+      expect(after.articles.some((a) => a.id === id)).toBe(false);
+    });
+  });
+
+  it("keeps the queue and feedback private", async () => {
+    const app = createApp({ auth, db });
+    expect((await app.request("/api/queue")).status).toBe(401);
+    const res = await app.request("/api/feedback", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ articleId: 1, gesture: "swipeRight" }),
+    });
+    expect(res.status).toBe(401);
+  });
+});
