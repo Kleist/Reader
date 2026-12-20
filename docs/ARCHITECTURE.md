@@ -1,0 +1,70 @@
+# Architecture and decisions
+
+## Product
+
+A personal, Google Reader–style news reader. One user, the owner. Articles come
+from many sources and are shown one at a time, best first. The reading view is
+the triage view: every gesture is a training signal.
+
+| Gesture              | Meaning                            |
+| -------------------- | ---------------------------------- |
+| Swipe right          | Like, and save for later           |
+| Swipe left           | Don't like; removed from the queue |
+| Scroll to the bottom | Mark read, and like                |
+
+The mapping lives in `src/shared/feedback.ts`.
+
+## Shape
+
+- **Installable web app (PWA)**, mobile-first, with keyboard shortcuts on
+  desktop. No native app: changes reach the phone on deploy, with no APK loop.
+- **TypeScript everywhere.** Vite + React + Tailwind in the browser, Hono on
+  Node for the API, Drizzle for Postgres, Zod at every boundary.
+- **One Fly app** (`fly.toml`) serves the API and the built web app. Feed
+  fetching runs on a schedule inside the same process, so the machine is
+  kept running rather than stopped when idle.
+- **Neon Postgres** with the `pgvector` extension, in its own Neon project,
+  separate from any other app. Region next to the Fly region (Frankfurt).
+
+## Sources
+
+Most sources are RSS or Atom, handled by one generic feed fetcher:
+
+- DR: section RSS feeds.
+- Blogs: their feeds.
+- LKML and other kernel lists: targeted `lore.kernel.org` Atom feeds (a
+  subsystem list or a search query), not the full firehose of over 1,000
+  messages a day.
+
+Hacker News has its own fetcher (official API). Feeds are fetched in batches
+every 15–30 minutes so Neon can suspend in between.
+
+## Ranking
+
+1. Every gesture is stored in `feedback_events`, append-only, from day one.
+2. Each article gets an embedding from a paid API, using a model that handles
+   both Danish and English. Stored in Postgres with `pgvector`.
+3. A small model (logistic regression) is trained on the swipes, with the
+   embedding plus simple features (source, author, keywords) as input. The
+   queue is ordered by its score.
+
+The embedding provider is chosen in the PR that adds embeddings; the API key
+lives in Fly secrets.
+
+## Privacy
+
+The code is public; the owner's data is not.
+
+- Subscriptions, articles and feedback exist only in the database.
+- Secrets exist only as Fly and GitHub secrets.
+- Tests and previews use synthetic data, never a copy of production.
+- Single user: login with GitHub, allowlisted to the owner's account. No
+  endpoint touches personal data before that exists.
+
+## Workflow
+
+- Every change is a pull request. CI runs lint, typecheck, a schema-drift check,
+  migrations on a fresh Postgres, unit tests and Playwright (desktop and
+  Android viewports). The owner merges.
+- Merging to `main` deploys to Fly once CI passes; migrations run as Fly's
+  release command. Per-PR preview deploys may come later.
