@@ -6,11 +6,15 @@ A personal, Google Reader–style news reader. One user, the owner. Articles com
 from many sources and are shown one at a time, best first. The reading view is
 the triage view: every gesture is a training signal.
 
-| Gesture              | Meaning                            |
-| -------------------- | ---------------------------------- |
-| Swipe right          | Like, and save for later           |
-| Swipe left           | Don't like; removed from the queue |
-| Scroll to the bottom | Mark read, and like                |
+| Gesture           | Meaning                            |
+| ----------------- | ---------------------------------- |
+| Swipe right       | Like, and save for later           |
+| Swipe left        | Don't like; removed from the queue |
+| Pull past the end | Mark read, and like                |
+
+Reaching the end of an article is not enough to mark it read: you keep
+pulling past it (finger, wheel or keys) until a meter fills, so a fling
+or a long scroll can't rate an article by accident.
 
 The mapping lives in `src/shared/feedback.ts`.
 

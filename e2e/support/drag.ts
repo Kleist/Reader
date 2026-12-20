@@ -38,3 +38,17 @@ export async function dragCard(
     await page.mouse.up();
   }
 }
+
+/** Moves one finger through `points` (absolute page positions), 16ms apart, then lifts it. */
+export async function touchPath(page: Page, points: readonly { x: number; y: number }[]) {
+  const [start, ...rest] = points;
+  if (!start) return;
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [start] });
+  for (const point of rest) {
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+    await page.waitForTimeout(16);
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await cdp.detach();
+}
