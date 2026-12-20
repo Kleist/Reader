@@ -1,7 +1,8 @@
 # Agent instructions
 
 Reader is a single-user news reader: articles from many sources, ranked by a
-model trained on the owner's swipes. This file applies to every coding agent
+model trained on the owner's swipes. Read `docs/ARCHITECTURE.md` before
+changing structure. This file applies to every coding agent
 (Claude Code, Antigravity, others).
 
 ## Commits
