@@ -9,6 +9,8 @@ type Props = {
   client: ReaderClient;
   /** Account controls, shown in the header. */
   account: ReactNode;
+  /** Optional banner rendered above the header, such as the PR preview indicator. */
+  banner?: ReactNode;
 };
 
 /** Ask the server for more articles when this few are left, so the queue never runs dry. */
@@ -32,7 +34,7 @@ function describe(feedback: Feedback): string {
 }
 
 /** The triage view: one article at a time, every gesture sent as feedback. */
-export function ReadingView({ client, account }: Props) {
+export function ReadingView({ client, account, banner }: Props) {
   const [queue, setQueue] = useState<ArticleCard[] | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -139,6 +141,7 @@ export function ReadingView({ client, account }: Props) {
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
+      {banner}
       <header className="flex items-center justify-between border-b border-gray-800 px-4 py-2">
         <h1 className="text-lg font-semibold">Reader</h1>
         <div className="flex items-center gap-4">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
+import { PreviewBanner } from "./PreviewBanner.tsx";
 import { ReadingView } from "./ReadingView.tsx";
 
 const meSchema = z.object({ login: z.string() });
@@ -46,6 +47,7 @@ export function App() {
     return (
       <ReadingView
         client={client}
+        banner={<PreviewBanner />}
         account={
           <button
             type="button"
@@ -60,18 +62,21 @@ export function App() {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-2xl flex-col items-center justify-center p-6">
-      <h1 className="text-2xl font-semibold">Reader</h1>
-      {auth.state === "signedOut" && (
-        // A plain link, not fetch: the OAuth flow is a sequence of top-level redirects.
-        <a
-          href="/api/auth/login"
-          className="mt-6 rounded-md bg-gray-100 px-4 py-2 font-medium text-gray-900 hover:bg-white"
-        >
-          Sign in with GitHub
-        </a>
-      )}
-      {auth.state === "error" && <p className="mt-2 text-red-400">Could not reach the server.</p>}
-    </main>
+    <div className="flex min-h-dvh flex-col">
+      <PreviewBanner />
+      <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col items-center justify-center p-6">
+        <h1 className="text-2xl font-semibold">Reader</h1>
+        {auth.state === "signedOut" && (
+          // A plain link, not fetch: the OAuth flow is a sequence of top-level redirects.
+          <a
+            href="/api/auth/login"
+            className="mt-6 rounded-md bg-gray-100 px-4 py-2 font-medium text-gray-900 hover:bg-white"
+          >
+            Sign in with GitHub
+          </a>
+        )}
+        {auth.state === "error" && <p className="mt-2 text-red-400">Could not reach the server.</p>}
+      </main>
+    </div>
   );
 }
