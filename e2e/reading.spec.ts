@@ -43,9 +43,100 @@ test("article HTML is sanitized", async ({ page }) => {
   await expect(page.getByRole("heading", articleHeading(1))).toBeVisible();
   const content = page.getByRole("article").getByTestId("article-content");
   await expect(content.getByText("Inline styles are dropped.")).toBeVisible();
+  await expect(content.locator("img")).toHaveAttribute("referrerpolicy", "no-referrer");
   await expect(content.locator("script, [onerror], [style]")).toHaveCount(0);
   await page.waitForLoadState("networkidle");
   expect(await page.evaluate(() => "readerXss" in window)).toBe(false);
+});
+
+test("renders a direct image URL inline when contentHtml is null", async ({ page }) => {
+  const onePixelPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64",
+  );
+  await page.route("**/api/queue", (route) =>
+    route.fulfill({
+      json: {
+        articles: [
+          {
+            id: 99,
+            title: "Direct image post",
+            sourceTitle: "Synthetic Image Feed",
+            author: null,
+            url: "https://example.com/diagram.png",
+            publishedAt: "2026-12-18T10:00:00Z",
+            contentHtml: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("https://example.com/diagram.png", (route) =>
+    route.fulfill({ body: onePixelPng, contentType: "image/png" }),
+  );
+
+  await page.goto("/");
+  const image = page.getByRole("article").getByTestId("article-content").locator("img");
+  await expect(image).toBeVisible();
+  await expect(image).toHaveAttribute("src", "https://example.com/diagram.png");
+  await expect(image).toHaveAttribute("referrerpolicy", "no-referrer");
+  await expect(image).toHaveJSProperty("complete", true);
+  expect(await image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await expect(page.getByText("No text in the feed")).toHaveCount(0);
+});
+
+test("falls back to the empty-feed message when a direct image URL fails to load", async ({
+  page,
+}) => {
+  await page.route("**/api/queue", (route) =>
+    route.fulfill({
+      json: {
+        articles: [
+          {
+            id: 100,
+            title: "Broken image post",
+            sourceTitle: "Synthetic Image Feed",
+            author: null,
+            url: "https://example.com/broken.png",
+            publishedAt: "2026-12-18T10:00:00Z",
+            contentHtml: null,
+          },
+        ],
+      },
+    }),
+  );
+  await page.route("https://example.com/broken.png", (route) => route.fulfill({ status: 404 }));
+
+  await page.goto("/");
+  await expect(page.getByText("No text in the feed. Open the original to read it.")).toBeVisible();
+  await expect(page.getByRole("article").getByTestId("article-content").locator("img")).toHaveCount(
+    0,
+  );
+});
+
+test("prefers contentHtml over a direct image article URL", async ({ page }) => {
+  await page.route("**/api/queue", (route) =>
+    route.fulfill({
+      json: {
+        articles: [
+          {
+            id: 101,
+            title: "Image URL with article text",
+            sourceTitle: "Synthetic Image Feed",
+            author: null,
+            url: "https://example.com/ignored.png",
+            publishedAt: "2026-12-18T10:00:00Z",
+            contentHtml: "<p>Existing article body wins.</p>",
+          },
+        ],
+      },
+    }),
+  );
+
+  await page.goto("/");
+  const content = page.getByRole("article").getByTestId("article-content");
+  await expect(content.getByText("Existing article body wins.")).toBeVisible();
+  await expect(content.locator("img")).toHaveCount(0);
 });
 
 test("signing out leaves the reading view", async ({ page }) => {

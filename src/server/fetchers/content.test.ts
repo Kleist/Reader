@@ -94,6 +94,94 @@ describe("fetchArticleContent", () => {
     ).toBeNull();
   });
 
+  it("embeds web-renderable image responses without reading the body", async () => {
+    let canceled = false;
+    let read = false;
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          read = true;
+        },
+        cancel() {
+          canceled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const fetchFn: Fetch = async () =>
+      new Response(stream, {
+        headers: { "Content-Type": "image/webp; charset=binary", "Content-Length": "999999999" },
+      });
+    const html = await fetchArticleContent(fetchFn, "https://example.com/photo.webp", publicLookup);
+    expect(html).toBe('<img src="https://example.com/photo.webp" alt="">');
+    expect(canceled).toBe(true);
+    expect(read).toBe(false);
+  });
+
+  it("resolves redirects and escapes query parameters in image URLs", async () => {
+    const fetchFn: Fetch = async (input) => {
+      if (String(input) === "https://example.com/image") {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "https://cdn.example.org/pic.png?a=1&b=2" },
+        });
+      }
+      return new Response("png", { headers: { "Content-Type": "image/png" } });
+    };
+    const html = await fetchArticleContent(fetchFn, "https://example.com/image", publicLookup);
+    expect(html).toBe('<img src="https://cdn.example.org/pic.png?a=1&amp;b=2" alt="">');
+  });
+
+  it("returns null for non-web image types", async () => {
+    const fetchFn: Fetch = async () =>
+      new Response("tiff", { headers: { "Content-Type": "image/tiff" } });
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/scan.tiff", publicLookup),
+    ).toBeNull();
+  });
+
+  it("handles uppercase Content-Type for svg+xml and escapes HTML attribute characters", async () => {
+    const fetchFn: Fetch = async () => {
+      const response = new Response("<svg/>", { headers: { "Content-Type": "IMAGE/SVG+XML" } });
+      Object.defineProperty(response, "url", {
+        value: 'https://cdn.example.org/chart.svg?a=1&b="2"&c=<3>',
+      });
+      return response;
+    };
+    const html = await fetchArticleContent(fetchFn, "https://example.com/chart.svg", publicLookup);
+    expect(html).toBe(
+      '<img src="https://cdn.example.org/chart.svg?a=1&amp;b=&quot;2&quot;&amp;c=&lt;3&gt;" alt="">',
+    );
+  });
+
+  it("returns null on 204 and 205 image responses", async () => {
+    for (const status of [204, 205]) {
+      const fetchFn: Fetch = async () =>
+        new Response(null, { status, headers: { "Content-Type": "image/png" } });
+      expect(
+        await fetchArticleContent(fetchFn, "https://example.com/empty.png", publicLookup),
+      ).toBeNull();
+    }
+  });
+
+  it("blocks redirects to private or internal hosts serving images", async () => {
+    const requested: string[] = [];
+    const fetchFn: Fetch = async (input) => {
+      requested.push(String(input));
+      if (String(input) === "https://example.com/img-bounce") {
+        return new Response(null, {
+          status: 302,
+          headers: { Location: "http://127.0.0.1/secret.png" },
+        });
+      }
+      return new Response("png", { headers: { "Content-Type": "image/png" } });
+    };
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/img-bounce", publicLookup),
+    ).toBeNull();
+    expect(requested).toEqual(["https://example.com/img-bounce"]);
+  });
+
   it("returns null when Content-Type is missing", async () => {
     const fetchFn: Fetch = async () => new Response(ARTICLE_HTML);
     expect(

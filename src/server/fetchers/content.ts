@@ -5,8 +5,18 @@ import { parseHTML } from "linkedom";
 import { type Fetch, USER_AGENT } from "./http.ts";
 import { httpUrl } from "./url.ts";
 
-const ACCEPT = "text/html, application/xhtml+xml;q=0.9";
+const ACCEPT = "text/html, application/xhtml+xml;q=0.9, image/*;q=0.8";
 const HTML_TYPES = new Set(["text/html", "application/xhtml+xml"]);
+const IMAGE_TYPES = new Set([
+  "image/apng",
+  "image/avif",
+  "image/bmp",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/svg+xml",
+  "image/webp",
+]);
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 15_000;
@@ -253,10 +263,20 @@ async function getWithRedirects(
   return null;
 }
 
+function escapeHtmlAttr(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 /**
- * Fetches an HTML page and extracts its main article content. Returns null on non-HTML
- * responses, missing Content-Type, oversized responses, blocked hosts/redirects,
- * HTTP/network errors or extraction failures.
+ * Fetches an HTML page and extracts its main article content, or returns an
+ * inline `<img>` tag pointing to the resolved URL for web-renderable `image/*`
+ * responses. Returns null on other non-HTML responses, missing Content-Type,
+ * oversized HTML responses, blocked hosts/redirects, HTTP/network errors or
+ * extraction failures.
  */
 export async function fetchArticleContent(
   fetchFn: Fetch,
@@ -267,12 +287,22 @@ export async function fetchArticleContent(
     const fetched = await getWithRedirects(fetchFn, url, lookup);
     if (!fetched) return null;
     const { response, finalUrl } = fetched;
-    if (!response.ok || response.status === 304) {
+    if (
+      !response.ok ||
+      response.status === 204 ||
+      response.status === 205 ||
+      response.status === 304
+    ) {
       await response.body?.cancel();
       return null;
     }
     const rawContentType = response.headers.get("Content-Type");
     const contentType = rawContentType?.split(";", 1)[0]?.trim().toLowerCase();
+    const resolvedUrl = httpUrl(response.url) ?? finalUrl;
+    if (contentType && IMAGE_TYPES.has(contentType)) {
+      await response.body?.cancel();
+      return `<img src="${escapeHtmlAttr(resolvedUrl)}" alt="">`;
+    }
     if (!contentType || !HTML_TYPES.has(contentType)) {
       await response.body?.cancel();
       return null;
@@ -280,7 +310,7 @@ export async function fetchArticleContent(
     const bytes = await readLimitedBytes(response, MAX_HTML_BYTES);
     if (bytes === null) return null;
     const html = decodeHtml(bytes, rawContentType);
-    return extractArticleContent(html, httpUrl(response.url) ?? finalUrl);
+    return extractArticleContent(html, resolvedUrl);
   } catch {
     return null;
   }

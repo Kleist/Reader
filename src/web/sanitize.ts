@@ -5,7 +5,10 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
     node.target = "_blank";
     node.rel = "noopener noreferrer";
   }
-  if (node instanceof HTMLImageElement) node.loading = "lazy";
+  if (node instanceof HTMLImageElement) {
+    node.loading = "lazy";
+    node.referrerPolicy = "no-referrer";
+  }
 });
 
 /**
