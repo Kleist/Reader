@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { webUrl } from "./url.ts";
+import { isImageUrl, webUrl } from "./url.ts";
 
 describe("webUrl", () => {
   it("keeps http and https links", () => {
@@ -17,5 +17,41 @@ describe("webUrl", () => {
     expect(webUrl(null)).toBeNull();
     expect(webUrl("")).toBeNull();
     expect(webUrl("not a url")).toBeNull();
+  });
+});
+
+describe("isImageUrl", () => {
+  it("accepts web-renderable image extensions regardless of case, query, or hash", () => {
+    for (const url of [
+      "https://example.com/a.png",
+      "https://example.com/a.jpg",
+      "https://example.com/a.jpeg",
+      "https://example.com/a.gif",
+      "https://example.com/a.webp",
+      "https://example.com/a.avif",
+      "https://example.com/a.svg",
+      "https://example.com/a.bmp",
+      "https://example.com/a.apng",
+      "http://example.com/PHOTO.JPG",
+      "https://example.com/shot.Png?w=800#top",
+    ]) {
+      expect(isImageUrl(url), url).toBe(true);
+    }
+  });
+
+  it("rejects non-image paths, query-only extensions, non-web schemes, and unsupported types", () => {
+    for (const url of [
+      null,
+      "",
+      "not a url",
+      "https://example.com/post",
+      "https://example.com/view?img=a.png",
+      "https://example.com/scan.tiff",
+      "https://example.com/paper.pdf",
+      "javascript:alert(1)//a.png",
+      "data:image/png;base64,abc",
+    ]) {
+      expect(isImageUrl(url), String(url)).toBe(false);
+    }
   });
 });
