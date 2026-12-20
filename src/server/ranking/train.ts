@@ -1,4 +1,4 @@
-import { and, countDistinct, desc, eq, isNotNull, max } from "drizzle-orm";
+import { and, count, desc, eq, isNotNull, max } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articleEmbeddings, articles, feedbackEvents, preferenceModels } from "../../db/schema.ts";
 import type { Logger } from "../fetchers/run.ts";
@@ -100,21 +100,23 @@ export async function loadExamples(
 }
 
 /**
- * How many rated articles have an embedding from `embeddingModel`, not capped
- * at MAX_EXAMPLES: a capped count would stop changing past the cap and miss
- * a rated article that gets its embedding late.
+ * How many rated articles (latest event not an undo) have an embedding from
+ * `embeddingModel`, not capped at MAX_EXAMPLES: a capped count would stop
+ * changing past the cap and miss a rated article that gets its embedding late.
  */
 async function countRatedEmbedded(db: Executor, embeddingModel: string): Promise<number> {
+  const latest = latestEvents(db);
   const [row] = await db
-    .select({ count: countDistinct(feedbackEvents.articleId) })
-    .from(feedbackEvents)
+    .select({ count: count() })
+    .from(latest)
     .innerJoin(
       articleEmbeddings,
       and(
-        eq(articleEmbeddings.articleId, feedbackEvents.articleId),
+        eq(articleEmbeddings.articleId, latest.articleId),
         eq(articleEmbeddings.model, embeddingModel),
       ),
-    );
+    )
+    .where(isNotNull(latest.label));
   return row?.count ?? 0;
 }
 
