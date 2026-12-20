@@ -50,6 +50,10 @@ descriptive `User-Agent`: lore.kernel.org refuses requests without one. Feeds
 are fetched with a conditional GET (the last `ETag` and `Last-Modified` are kept
 on the source), so an unchanged feed costs a 304 and no parsing.
 
+Sources are added from the command line with `pnpm source:add` (in production,
+`node dist/server/db/add-source.js` over `fly ssh console`), not through the web
+API, so subscriptions never pass through an endpoint before login exists.
+
 ## Ranking
 
 1. Every gesture is stored in `feedback_events`, append-only, from day one.

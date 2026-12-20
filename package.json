@@ -15,7 +15,8 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts"
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
+    "source:add": "tsx --env-file-if-exists=.env src/db/add-source.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
