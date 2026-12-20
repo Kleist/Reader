@@ -1,0 +1,58 @@
+import { readFileSync } from "node:fs";
+import { inArray } from "drizzle-orm";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { createDb } from "../../db/client.ts";
+import { inRollback } from "../../db/rollback.ts";
+import { articles, sources } from "../../db/schema.ts";
+import type { Fetch } from "./http.ts";
+import { fetchAllSources, type Logger } from "./run.ts";
+
+const url = process.env.DATABASE_URL;
+const atom = readFileSync(new URL("fixtures/atom.xml", import.meta.url), "utf8");
+
+describe.runIf(url)("fetchAllSources", () => {
+  const { db, sql } = createDb(url ?? "");
+  afterAll(() => sql.end());
+
+  it("fetches enabled sources and does not let one failure stop the others", async () => {
+    await inRollback(db, async (tx) => {
+      const rows = await tx
+        .insert(sources)
+        .values([
+          { kind: "feed", title: "Broken", url: "https://broken.example.com/feed" },
+          { kind: "feed", title: "Working", url: "https://blog.example.org/feed" },
+          { kind: "feed", title: "Off", url: "https://off.example.com/feed", enabled: false },
+        ])
+        .returning({ id: sources.id });
+      const ids = rows.map((r) => r.id);
+      const [brokenId, workingId] = ids;
+
+      const requested: string[] = [];
+      const fetchFn: Fetch = async (input) => {
+        requested.push(String(input));
+        if (String(input) === "https://blog.example.org/feed") return new Response(atom);
+        return new Response("Server error", { status: 500 });
+      };
+      const log = { info: vi.fn<Logger["info"]>(), error: vi.fn<Logger["error"]>() };
+
+      await fetchAllSources(tx, fetchFn, log);
+
+      expect(requested).not.toContain("https://off.example.com/feed");
+      expect(log.error).toHaveBeenCalledWith(
+        `fetch: source ${brokenId} failed:`,
+        expect.any(Error),
+      );
+      const stored = await tx
+        .select({ sourceId: articles.sourceId })
+        .from(articles)
+        .where(inArray(articles.sourceId, ids));
+      expect(stored).toEqual([{ sourceId: workingId }, { sourceId: workingId }]);
+      const fetchedAt = await tx
+        .select({ id: sources.id, lastFetchedAt: sources.lastFetchedAt })
+        .from(sources)
+        .where(inArray(sources.id, ids))
+        .orderBy(sources.id);
+      expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false]);
+    });
+  });
+});

@@ -1,0 +1,46 @@
+import { eq } from "drizzle-orm";
+import type { Executor } from "../../db/client.ts";
+import { sources } from "../../db/schema.ts";
+import { fetchFeed } from "./feed.ts";
+import { fetchHackerNews } from "./hackernews.ts";
+import type { Fetch } from "./http.ts";
+import { type FetchedArticle, storeArticles } from "./store.ts";
+
+export type Logger = Pick<Console, "info" | "error">;
+type Source = typeof sources.$inferSelect;
+
+function read(fetchFn: Fetch, source: Source): Promise<FetchedArticle[]> {
+  switch (source.kind) {
+    case "feed":
+      if (!source.url) throw new Error("feed source has no URL");
+      return fetchFeed(fetchFn, source.url);
+    case "hackernews":
+      return fetchHackerNews(fetchFn);
+  }
+}
+
+/** Fetches one source, stores its new articles and returns how many there were. */
+export async function fetchSource(db: Executor, fetchFn: Fetch, source: Source): Promise<number> {
+  const added = await storeArticles(db, source.id, await read(fetchFn, source));
+  await db.update(sources).set({ lastFetchedAt: new Date() }).where(eq(sources.id, source.id));
+  return added;
+}
+
+/**
+ * Fetches every enabled source, one at a time. A source that fails is logged and
+ * skipped, and keeps its old `last_fetched_at`; the others are fetched regardless.
+ */
+export async function fetchAllSources(db: Executor, fetchFn: Fetch, log: Logger): Promise<void> {
+  const enabled = await db.select().from(sources).where(eq(sources.enabled, true));
+  let added = 0;
+  let failed = 0;
+  for (const source of enabled) {
+    try {
+      added += await fetchSource(db, fetchFn, source);
+    } catch (error) {
+      failed += 1;
+      log.error(`fetch: source ${source.id} failed:`, error);
+    }
+  }
+  log.info(`fetch: ${enabled.length} sources, ${added} new articles, ${failed} failed`);
+}
