@@ -34,13 +34,15 @@ review on its own and safe to revert on its own.
 - `pnpm check`: Biome lint and format check, plus typecheck. Must pass.
 - `pnpm test`: Vitest unit and integration tests. Must pass.
 - `pnpm fix`: auto-fix formatting and lint.
-- `pnpm dev`: server on :3000 and Vite on :5173.
+- `pnpm db:generate`: after any change to `src/db/schema.ts`; commit the new file in `drizzle/`.
+- `pnpm dev`: server on :3000 and Vite on :5173. Needs `DATABASE_URL` (see `.env.example`).
 
 ## Definition of done
 
 1. `pnpm check` and `pnpm test` pass locally.
 2. New behaviour has a test that would fail without the change.
-3. Commits follow the rules above, and the PR says why in its description.
+3. Schema changes have a generated migration. Never edit an applied migration.
+4. Commits follow the rules above, and the PR says why in its description.
 
 ## Rules
 
@@ -51,6 +53,9 @@ review on its own and safe to revert on its own.
   add no endpoint that reads or writes sources, articles or feedback.
 - **Validate at boundaries.** Every request body, query string, env var and
   fetched payload is parsed with Zod (or `requireEnv`) before use.
+- **Feedback is append-only.** `feedback_events` is training data: insert, never update or delete.
+  Rated articles are never hard-deleted (the database refuses): disable the source or
+  strip `content_html` instead.
 - **Gesture meaning lives in one place:** `src/shared/feedback.ts`.
 - **Imports** use explicit `.ts`/`.tsx` extensions; the build rewrites them.
 - **No new dependency** without saying in the PR why the standard library or an
@@ -63,3 +68,5 @@ review on its own and safe to revert on its own.
 - `src/server/`: Hono API (Node). `app.ts` builds the app, `main.ts` starts it.
 - `src/web/`: React PWA (Vite, Tailwind).
 - `src/shared/`: code used by both; no Node or DOM APIs.
+- `src/db/`: Drizzle schema, client and migration runner.
+- `drizzle/`: generated SQL migrations.

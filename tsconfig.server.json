@@ -9,6 +9,6 @@
     "rootDir": "src",
     "outDir": "dist/server"
   },
-  "include": ["src/server", "src/shared"],
+  "include": ["src/server", "src/shared", "src/db"],
   "exclude": ["**/*.test.ts"]
 }
