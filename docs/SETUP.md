@@ -121,6 +121,71 @@ fly logs --app "$APP" --no-tail | grep -i fetch  # a fetch run with your sources
 Open <https://kleist-reader.fly.dev> on the phone, sign in with GitHub, then
 use the browser menu's **Install app** / **Add to Home screen**.
 
+## 7. PR previews (optional)
+
+Each pull request can deploy to one shared staging app,
+<https://kleist-reader-staging.fly.dev>, so you can try a change on the phone
+before merging. Every preview deploy resets a Neon `staging` branch to
+production's current data, then runs the PR's migrations on it. Production is
+never written to, and the data never passes through GitHub (no dumps, no
+artifacts, nothing in the public logs). The staging app has the same GitHub
+login and the same single allowed account as production. Until this section is
+done, the **Preview** workflow skips itself with a warning.
+
+Needs steps 1 to 3 done, with `APP` and `REPO` still set in the same terminal
+session.
+
+The staging branch, from production, and a Fly app that reads it:
+
+```sh
+STAGING_APP=kleist-reader-staging     # must match `app` in fly.staging.toml
+npx neonctl branches create --name staging
+fly apps create "$STAGING_APP" --org personal
+fly secrets set --stage --app "$STAGING_APP" \
+  DATABASE_URL="$(npx neonctl connection-string staging)" \
+  SESSION_SECRET="$(openssl rand -base64 32)" \
+  ALLOWED_GITHUB_USER_ID="$(gh api user --jq .id)"
+```
+
+A second OAuth app, since GitHub sends the browser back to one host only:
+<https://github.com/settings/applications/new>
+
+| Field                      | Value                                                     |
+| -------------------------- | --------------------------------------------------------- |
+| Application name           | `Reader (preview)`                                        |
+| Homepage URL               | `https://kleist-reader-staging.fly.dev`                   |
+| Authorization callback URL | `https://kleist-reader-staging.fly.dev/api/auth/callback` |
+
+```sh
+read -r -p "Client ID: " STAGING_CLIENT_ID
+read -r -s -p "Client secret: " STAGING_CLIENT_SECRET; echo
+fly secrets set --stage --app "$STAGING_APP" \
+  GITHUB_CLIENT_ID="$STAGING_CLIENT_ID" GITHUB_CLIENT_SECRET="$STAGING_CLIENT_SECRET"
+```
+
+Then let GitHub Actions deploy the staging app and reset the staging branch.
+The Fly token is scoped to the staging app, so it cannot deploy production.
+For Neon, create a **project-scoped** API key so it reaches this project only:
+Neon console → **Organization settings → API keys → Create new**, choose
+**Project-scoped** and the `reader` project, and paste the key when asked.
+Neon has no branch-scoped keys, so this key can still reach production. Anyone
+who can push a branch to this repository, coding agents included, can change
+the Preview workflow in their PR and use it, so push access to the repository
+means access to your data:
+
+```sh
+fly tokens create deploy --app "$STAGING_APP" | gh secret set FLY_STAGING_API_TOKEN --repo "$REPO"
+gh secret set NEON_API_KEY --repo "$REPO"
+# The project id that step 1 saved in .neon (also under Settings in the Neon console).
+gh variable set NEON_PROJECT_ID --repo "$REPO" --body "$(node -p 'require("./.neon").projectId')"
+```
+
+Push to any open PR (or re-run its **Preview** workflow). The PR gets a
+**View deployment** button and a comment with the link, updated on every
+deploy. Anything you do on the preview, swipes included, is wiped by the next
+preview deploy and never reaches production. Only PRs from branches of this
+repository deploy; PRs from forks never get the secrets.
+
 ## Article embeddings (Voyage AI)
 
 Ranking needs an embedding of every article, from Voyage AI. Without the key
@@ -143,7 +208,10 @@ fly secrets set --app "$APP" VOYAGE_API_KEY="$VOYAGE_API_KEY"
 fly logs --app "$APP" --no-tail | grep embed   # "embed: N articles embedded" after the next fetch
 ```
 
-Each run embeds up to 640 articles, so a large backlog takes a few runs.
+Each run embeds up to 640 articles, so a large backlog takes a few runs. If
+you set up previews (step 7), set the same secret on `$STAGING_APP` to try
+ranking changes there: the staging branch is reset from production,
+embeddings included, so it only embeds articles fetched since the reset.
 
 ## Local development (optional)
 
