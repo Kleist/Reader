@@ -31,5 +31,6 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: superfly/flyctl-actions/setup-flyctl@master
         if: env.FLY_API_TOKEN != ''
-      - run: flyctl deploy --remote-only
+      # One machine only: the feed fetcher runs in-process, so a second machine would fetch twice.
+      - run: flyctl deploy --remote-only --ha=false
         if: env.FLY_API_TOKEN != ''
