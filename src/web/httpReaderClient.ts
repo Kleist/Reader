@@ -1,4 +1,5 @@
 import {
+  articleResponseSchema,
   queueResponseSchema,
   type ReaderClient,
   readingListResponseSchema,
@@ -10,6 +11,12 @@ type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 /** The reading queue over the server API (src/server/queue.ts). */
 export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(url, init)) {
   const client: ReaderClient = {
+    async fetchArticle(articleId) {
+      const res = await fetchFn(`/api/articles/${articleId}`);
+      if (res.status === 401) throw new SignedOutError();
+      if (!res.ok) throw new Error(`GET /api/articles/${articleId} failed: ${res.status}`);
+      return articleResponseSchema.parse(await res.json()).article;
+    },
     async fetchQueue() {
       const res = await fetchFn("/api/queue");
       if (res.status === 401) throw new SignedOutError();

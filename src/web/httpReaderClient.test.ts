@@ -22,6 +22,26 @@ function fakeFetch(response: Response) {
 }
 
 describe("createHttpReaderClient", () => {
+  it("reads an article from the API", async () => {
+    const { fetchFn, calls } = fakeFetch(Response.json({ article }));
+    expect(await createHttpReaderClient(fetchFn).fetchArticle(7)).toEqual(article);
+    expect(calls[0]?.url).toBe("/api/articles/7");
+  });
+
+  it("rejects an article response of the wrong shape", async () => {
+    const { fetchFn } = fakeFetch(Response.json({ article: { id: "7" } }));
+    await expect(createHttpReaderClient(fetchFn).fetchArticle(7)).rejects.toThrow();
+  });
+
+  it("fails when the article request fails", async () => {
+    const notFound = fakeFetch(Response.json({ error: "Unknown article" }, { status: 404 }));
+    await expect(createHttpReaderClient(notFound.fetchFn).fetchArticle(7)).rejects.toThrow("404");
+    const serverError = fakeFetch(Response.json({ error: "Oops" }, { status: 500 }));
+    await expect(createHttpReaderClient(serverError.fetchFn).fetchArticle(7)).rejects.toThrow(
+      "500",
+    );
+  });
+
   it("reads the queue from the API", async () => {
     const { fetchFn, calls } = fakeFetch(Response.json({ articles: [article] }));
     expect(await createHttpReaderClient(fetchFn).fetchQueue()).toEqual([article]);
@@ -58,6 +78,7 @@ describe("createHttpReaderClient", () => {
   it("reports a lost session as signed out", async () => {
     const signedOut = () => Response.json({ error: "Not signed in" }, { status: 401 });
     const client = createHttpReaderClient(async () => signedOut());
+    await expect(client.fetchArticle(7)).rejects.toBeInstanceOf(SignedOutError);
     await expect(client.fetchQueue()).rejects.toBeInstanceOf(SignedOutError);
     await expect(client.fetchReadingList()).rejects.toBeInstanceOf(SignedOutError);
     await expect(

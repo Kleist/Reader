@@ -99,6 +99,28 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
 }
 
 /**
+ * Loads one article with its full HTML by id, regardless of source enabled
+ * state or read status so saved articles from disabled sources still open.
+ */
+export async function loadArticle(db: Executor, id: number): Promise<ArticleCard | null> {
+  const [row] = await db
+    .select({
+      id: articles.id,
+      title: articles.title,
+      sourceTitle: sources.title,
+      author: articles.author,
+      url: articles.url,
+      publishedAt: articles.publishedAt,
+      contentHtml: articles.contentHtml,
+    })
+    .from(articles)
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .where(eq(articles.id, id));
+  if (!row) return null;
+  return { ...row, publishedAt: row.publishedAt?.toISOString() ?? null };
+}
+
+/**
  * All articles marked for read later, ordered with the most likely interesting
  * article at the top (by preference model score, falling back to newest first).
  */
@@ -198,6 +220,16 @@ export async function undoFeedback(db: Executor, { articleId }: UndoRequest): Pr
 /** The reading queue API, mounted at /api behind the session guard. */
 export function queueRoutes(db: Executor) {
   const app = new Hono();
+
+  app.get("/articles/:id", async (c) => {
+    const rawId = c.req.param("id");
+    if (!/^[1-9]\d*$/.test(rawId)) return c.json({ error: "Invalid article id" }, 400);
+    const id = Number(rawId);
+    if (!Number.isSafeInteger(id)) return c.json({ error: "Invalid article id" }, 400);
+    const article = await loadArticle(db, id);
+    if (!article) return c.json({ error: "Unknown article" }, 404);
+    return c.json({ article });
+  });
 
   app.get("/queue", async (c) => c.json({ articles: await loadQueue(db) }));
 

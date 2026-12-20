@@ -30,6 +30,22 @@ import { usePullToRead } from "./usePullToRead.ts";
 /** A swipe still animating off screen. */
 export type Flying = { title: string; cancel: () => void };
 
+export type CardLabels = {
+  rightStamp: string;
+  leftStamp: string;
+  rightButton: string;
+  leftButton: string;
+  showShortcutHint?: boolean;
+};
+
+const DEFAULT_LABELS: CardLabels = {
+  rightStamp: "Like",
+  leftStamp: "Nope",
+  rightButton: "Like",
+  leftButton: "Don't like",
+  showShortcutHint: true,
+};
+
 type Props = {
   article: ArticleCard;
   /** Shown underneath, so a swipe reveals what comes next. */
@@ -39,6 +55,8 @@ type Props = {
   flying: RefObject<Flying | null>;
   /** Whether keyboard shortcuts are active (false while another view is shown). */
   active?: boolean;
+  /** Labels for the swipe stamps and footer buttons. */
+  labels?: CardLabels;
 };
 
 type Drag = {
@@ -78,7 +96,14 @@ function prefersReducedMotion(): boolean {
 }
 
 /** The article at the head of the queue, with the actions that rate it. */
-export function QueueCard({ article, next, onRate, flying, active = true }: Props) {
+export function QueueCard({
+  article,
+  next,
+  onRate,
+  flying,
+  active = true,
+  labels = DEFAULT_LABELS,
+}: Props) {
   const cardRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -253,14 +278,14 @@ export function QueueCard({ article, next, onRate, flying, active = true }: Prop
         >
           <div
             aria-hidden
-            className={`pointer-events-none absolute top-4 z-10 rounded-lg border-2 bg-gray-950/90 px-3 py-1 text-lg font-bold uppercase ${
+            className={`pointer-events-none absolute top-4 z-10 rounded-lg border-2 bg-gray-950/90 px-3 py-1 text-lg font-bold whitespace-nowrap uppercase ${
               dx > 0
                 ? "left-4 -rotate-12 border-emerald-400 text-emerald-400"
                 : "right-4 rotate-12 border-rose-400 text-rose-400"
             }`}
             style={{ opacity: progress }}
           >
-            {dx > 0 ? "Like" : "Nope"}
+            {dx > 0 ? labels.rightStamp : labels.leftStamp}
           </div>
           <div ref={scrollRef} className="h-full touch-pan-y overflow-y-auto overscroll-contain">
             <div className="min-h-full">
@@ -294,7 +319,7 @@ export function QueueCard({ article, next, onRate, flying, active = true }: Prop
             onClick={() => fling("swipeLeft")}
             className="flex-1 rounded-full border border-gray-700 px-5 py-2 font-medium text-gray-200 hover:bg-gray-800 md:flex-none"
           >
-            Don't like
+            {labels.leftButton}
           </button>
           <button
             type="button"
@@ -302,15 +327,17 @@ export function QueueCard({ article, next, onRate, flying, active = true }: Prop
             onClick={() => fling("swipeRight")}
             className="flex-1 rounded-full bg-sky-600 px-5 py-2 font-medium text-white hover:bg-sky-500 md:flex-none"
           >
-            Like
+            {labels.rightButton}
           </button>
         </div>
-        <p
-          data-testid="shortcut-hint"
-          className="mt-2 hidden text-center text-xs text-gray-500 pointer-fine:block"
-        >
-          Press <Kbd>?</Kbd> for keyboard shortcuts
-        </p>
+        {labels.showShortcutHint !== false && (
+          <p
+            data-testid="shortcut-hint"
+            className="mt-2 hidden text-center text-xs text-gray-500 pointer-fine:block"
+          >
+            Press <Kbd>?</Kbd> for keyboard shortcuts
+          </p>
+        )}
       </footer>
     </>
   );

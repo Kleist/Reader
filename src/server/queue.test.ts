@@ -11,10 +11,14 @@ import {
   preferenceModels,
   sources,
 } from "../db/schema.ts";
-import { queueResponseSchema, readingListResponseSchema } from "../shared/reader.ts";
+import {
+  articleResponseSchema,
+  queueResponseSchema,
+  readingListResponseSchema,
+} from "../shared/reader.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
-import { loadQueue, loadReadingList, recordFeedback, undoFeedback } from "./queue.ts";
+import { loadArticle, loadQueue, loadReadingList, recordFeedback, undoFeedback } from "./queue.ts";
 import { startSession } from "./session.ts";
 
 const url = process.env.DATABASE_URL;
@@ -368,8 +372,68 @@ describe.runIf(url)("reading queue", () => {
     });
   });
 
+  it("loads a single article with contentHtml even from a disabled source", async () => {
+    await inRollback(db, async (tx) => {
+      const off = await addSource(tx, "article-off", false);
+      const [inserted] = await tx
+        .insert(articles)
+        .values({
+          sourceId: off,
+          externalId: "single",
+          title: "Saved from disabled",
+          publishedAt: new Date("2099-01-02T00:00:00Z"),
+          contentHtml: "<p>Full body</p>",
+        })
+        .returning({ id: articles.id });
+      if (!inserted) throw new Error("no article");
+
+      expect(await loadArticle(tx, inserted.id)).toMatchObject({
+        id: inserted.id,
+        title: "Saved from disabled",
+        sourceTitle: "article-off",
+        publishedAt: "2099-01-02T00:00:00.000Z",
+        contentHtml: "<p>Full body</p>",
+      });
+      expect(await loadArticle(tx, 2 ** 40)).toBeNull();
+    });
+  });
+
+  it("serves a single article over the API when signed in", async () => {
+    const cookie = await sessionCookie();
+    await inRollback(db, async (tx) => {
+      const app = createApp({ auth, db: tx });
+      const source = await addSource(tx, "api-article");
+      const [inserted] = await tx
+        .insert(articles)
+        .values({
+          sourceId: source,
+          externalId: "api-single",
+          title: "Single API article",
+          publishedAt: new Date("2099-01-03T00:00:00Z"),
+          contentHtml: "<p>Hello</p>",
+        })
+        .returning({ id: articles.id });
+      if (!inserted) throw new Error("no article");
+
+      const res = await app.request(`/api/articles/${inserted.id}`, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      const body = articleResponseSchema.parse(await res.json());
+      expect(body.article).toMatchObject({
+        id: inserted.id,
+        contentHtml: "<p>Hello</p>",
+      });
+
+      expect((await app.request("/api/articles/abc", { headers: { cookie } })).status).toBe(400);
+      expect((await app.request("/api/articles/0", { headers: { cookie } })).status).toBe(400);
+      expect((await app.request(`/api/articles/${2 ** 40}`, { headers: { cookie } })).status).toBe(
+        404,
+      );
+    });
+  });
+
   it("keeps the queue and feedback private", async () => {
     const app = createApp({ auth, db });
+    expect((await app.request("/api/articles/1")).status).toBe(401);
     expect((await app.request("/api/queue")).status).toBe(401);
     expect((await app.request("/api/reading-list")).status).toBe(401);
     const res = await app.request("/api/feedback", {
