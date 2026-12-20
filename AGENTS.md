@@ -33,6 +33,7 @@ review on its own and safe to revert on its own.
 
 - `pnpm check`: Biome lint and format check, plus typecheck. Must pass.
 - `pnpm test`: Vitest unit and integration tests. Must pass.
+- `pnpm test:e2e`: Playwright, desktop and Android viewports.
 - `pnpm fix`: auto-fix formatting and lint.
 - `pnpm db:generate`: after any change to `src/db/schema.ts`; commit the new file in `drizzle/`.
 - `pnpm dev`: server on :3000 and Vite on :5173. Needs `DATABASE_URL` (see `.env.example`).
@@ -70,3 +71,4 @@ review on its own and safe to revert on its own.
 - `src/shared/`: code used by both; no Node or DOM APIs.
 - `src/db/`: Drizzle schema, client and migration runner.
 - `drizzle/`: generated SQL migrations.
+- `e2e/`: Playwright tests.
