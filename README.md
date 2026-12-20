@@ -8,6 +8,11 @@ Developed in public; the owner's data is not part of this repository. See
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design and
 [AGENTS.md](AGENTS.md) for how to work on it.
 
+## Setup
+
+[docs/SETUP.md](docs/SETUP.md) walks through the one-time production setup
+(Neon, Fly, GitHub login, deploys) with copy-pastable commands.
+
 ## Development
 
 Requires Node 22, pnpm (via `corepack enable`) and a Postgres with `pgvector`.
