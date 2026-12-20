@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
+import { MenuButton, NavMenu, type View } from "./NavMenu.tsx";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
+import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
 
 const meSchema = z.object({ login: z.string() });
@@ -27,6 +29,10 @@ async function fetchMe(): Promise<Auth> {
 
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
+  const [view, setView] = useState<View>("queue");
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Shared so the reading list waits for any in-flight feedback/undo before fetching.
+  const outbox = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     fetchMe().then(setAuth);
@@ -44,20 +50,44 @@ export function App() {
   }
 
   if (auth.state === "signedIn") {
+    const account = (
+      <button
+        type="button"
+        onClick={() => signOut(auth.login)}
+        className={`text-sm underline ${auth.signOutFailed ? "text-red-400" : "text-gray-500 hover:text-gray-300"}`}
+      >
+        {auth.signOutFailed ? "Sign-out failed. Try again." : `Sign out ${auth.login}`}
+      </button>
+    );
+    const menuButton = <MenuButton open={menuOpen} onClick={() => setMenuOpen(true)} />;
     return (
-      <ReadingView
-        client={client}
-        banner={<PreviewBanner />}
-        account={
-          <button
-            type="button"
-            onClick={() => signOut(auth.login)}
-            className={`text-sm underline ${auth.signOutFailed ? "text-red-400" : "text-gray-500 hover:text-gray-300"}`}
-          >
-            {auth.signOutFailed ? "Sign-out failed. Try again." : `Sign out ${auth.login}`}
-          </button>
-        }
-      />
+      <>
+        <div className={view === "queue" ? undefined : "hidden"}>
+          <ReadingView
+            client={client}
+            banner={<PreviewBanner />}
+            menuButton={menuButton}
+            account={account}
+            active={view === "queue"}
+            outbox={outbox}
+          />
+        </div>
+        {view === "reading-list" && (
+          <ReadingListView
+            client={client}
+            banner={<PreviewBanner />}
+            menuButton={menuButton}
+            account={account}
+            outbox={outbox}
+          />
+        )}
+        <NavMenu
+          open={menuOpen}
+          view={view}
+          onSelect={setView}
+          onClose={() => setMenuOpen(false)}
+        />
+      </>
     );
   }
 

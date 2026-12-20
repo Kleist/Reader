@@ -16,6 +16,9 @@ export const test = base.extend({
     await page.route("**/api/queue", async (route) =>
       route.fulfill({ json: { articles: await client.fetchQueue() } }),
     );
+    await page.route("**/api/reading-list", async (route) =>
+      route.fulfill({ json: { articles: await client.fetchReadingList() } }),
+    );
     await page.route("**/api/feedback", async (route) => {
       await client.sendFeedback(route.request().postDataJSON());
       await route.fulfill({ status: 204 });
