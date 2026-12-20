@@ -60,7 +60,8 @@ export function usePullToRead(
   const nudge = useCallback(
     (px: number) => {
       const el = scrollRef.current;
-      if (el && isScrolledToEnd(el)) add(px);
+      // Rounded up, so three presses of a third each add up to a full pull.
+      if (el && isScrolledToEnd(el)) add(Math.ceil(px));
     },
     [scrollRef, add],
   );

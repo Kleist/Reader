@@ -62,6 +62,19 @@ test("pulling past the end by finger or mouse wheel marks the article read", asy
   expect(await scroller(page).evaluate((el) => el.scrollTop)).toBe(0);
 });
 
+test("j three times past the end marks the article read", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  await scrollToEnd(page);
+  await expect(page.getByText("Pull up past the end to mark as read")).toBeInViewport();
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(page.getByRole("status")).toHaveText(`Read and liked: ${first.title}`);
+});
+
 test("space past the end of a short article marks it read", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
