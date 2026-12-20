@@ -1,8 +1,9 @@
+import type { Locator, Page } from "@playwright/test";
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
 import { expect, test } from "./support/signedIn.ts";
 
-const [first, second] = syntheticArticles;
-if (!first || !second) throw new Error("Need two synthetic articles");
+const [first, second, third] = syntheticArticles;
+if (!first || !second || !third) throw new Error("Need three synthetic articles");
 
 test("burger menu navigates between Queue and Reading list", async ({ page }) => {
   await page.goto("/");
@@ -90,4 +91,106 @@ test("offers to sign in again when the reading list session is gone", async ({ p
     "href",
     "/api/auth/login",
   );
+});
+
+async function dragRow(page: Page, hasTouch: boolean, row: Locator, dx: number, steps = 12) {
+  const box = await row.boundingBox();
+  if (!box) throw new Error("Row is not visible");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const at = (i: number) => ({ x: x + (dx * i) / steps, y });
+
+  if (hasTouch) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0)] });
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at(i)] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(at(i).x, at(i).y);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+  }
+}
+
+test("swiping right marks a saved article as read and left as not interesting", async ({
+  page,
+  hasTouch,
+}) => {
+  const sent: unknown[] = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/api/feedback") && req.method() === "POST") {
+      sent.push(req.postDataJSON());
+    }
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "Like", exact: true }).click();
+  await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
+  await page.getByRole("button", { name: "Like", exact: true }).click();
+  await expect(page.getByRole("heading", { name: third.title, level: 2 })).toBeVisible();
+
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .getByRole("dialog", { name: "Navigation" })
+    .getByRole("button", { name: "Reading list" })
+    .click();
+  await expect(page.getByText("2 saved")).toBeVisible();
+
+  await dragRow(page, hasTouch, page.getByRole("listitem").filter({ hasText: first.title }), 180);
+  await expect(page.getByRole("status")).toHaveText(`Marked as read: ${first.title}`);
+  await expect(page.getByText("1 saved")).toBeVisible();
+
+  await dragRow(page, hasTouch, page.getByRole("listitem").filter({ hasText: second.title }), -180);
+  await expect(page.getByRole("status")).toHaveText(`Marked as not interesting: ${second.title}`);
+  await expect(page.getByText("0 saved")).toBeVisible();
+  await expect(page.getByText("Nothing saved yet")).toBeVisible();
+
+  expect(sent.slice(-2)).toEqual([
+    { articleId: first.id, gesture: "scrolledToEnd" },
+    { articleId: second.id, gesture: "swipeLeft" },
+  ]);
+
+  // Navigating away and back confirms both stay removed.
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .getByRole("dialog", { name: "Navigation" })
+    .getByRole("button", { name: "Queue" })
+    .click();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .getByRole("dialog", { name: "Navigation" })
+    .getByRole("button", { name: "Reading list" })
+    .click();
+  await expect(page.getByText("Nothing saved yet")).toBeVisible();
+});
+
+test("restores a swiped reading list article when saving feedback fails", async ({
+  page,
+  hasTouch,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Like", exact: true }).click();
+  await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
+
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .getByRole("dialog", { name: "Navigation" })
+    .getByRole("button", { name: "Reading list" })
+    .click();
+  await expect(page.getByText("1 saved")).toBeVisible();
+
+  await page.route("**/api/feedback", (route) => route.fulfill({ status: 500 }));
+  await dragRow(page, hasTouch, page.getByRole("listitem").filter({ hasText: first.title }), 180);
+
+  await expect(page.getByRole("alert")).toContainText("Could not update that article.");
+  await expect(page.getByText("1 saved")).toBeVisible();
+  await expect(page.getByRole("listitem")).toContainText(first.title);
 });
