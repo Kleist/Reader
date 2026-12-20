@@ -117,12 +117,14 @@ export function ReadingView({
       history.current.push(rating);
       send(() => client.sendFeedback({ articleId: article.id, gesture })).catch(
         (cause: unknown) => {
+          // Already undone (and maybe rated again since): this rating no longer matters.
+          if (!history.current.includes(rating)) return;
+          setProblem(problemFrom(cause, `Could not save your rating of “${article.title}”.`));
           // Put the article back so the rating is not lost and can be given again.
           history.current = history.current.filter((r) => r !== rating);
           setCanUndo(history.current.length > 0);
           rated.current.delete(article.id);
           setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
-          setProblem(problemFrom(cause, `Could not save your rating of “${article.title}”.`));
         },
       );
       setCanUndo(true);

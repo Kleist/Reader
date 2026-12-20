@@ -70,6 +70,36 @@ test("undo during a swipe's animation calls the card back unsent", async ({ page
   await expect(page.getByRole("status")).toHaveText(`Disliked: ${first.title}`);
 });
 
+test("a failed rating that was undone and redone leaves the new rating alone", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/feedback", async (route) => {
+    calls += 1;
+    if (calls === 1) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.fulfill({ status: 500, json: { error: "Oops" } });
+    } else {
+      await route.fallback();
+    }
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  const failed = page.waitForResponse(
+    (r) => r.url().endsWith("/api/feedback") && r.status() === 500,
+  );
+  await page.keyboard.press("l");
+  await page.keyboard.press("u");
+  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  await page.keyboard.press("h");
+  await expect(page.getByRole("heading", heading(second.title))).toBeVisible();
+  await failed;
+  await page.waitForTimeout(300);
+  // The undone rating no longer matters, so its failure is not reported.
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("heading", heading(second.title))).toBeVisible();
+  await expect(page.getByText(`${total - 1} left`)).toBeVisible();
+});
+
 test("a rating given right after an undo reaches the server after it", async ({ page }) => {
   // Slow responses, the undo slowest, so requests sent side by side would land out of order.
   const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
