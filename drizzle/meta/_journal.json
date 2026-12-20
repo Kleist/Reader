@@ -29,6 +29,13 @@
       "when": 1797769293845,
       "tag": "0003_article_embeddings",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797772036774,
+      "tag": "0004_preference_models",
+      "breakpoints": true
     }
   ]
 }

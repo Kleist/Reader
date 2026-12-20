@@ -4,7 +4,10 @@ import {
   bigserial,
   boolean,
   check,
+  doublePrecision,
   index,
+  integer,
+  jsonb,
   pgEnum,
   pgTable,
   smallint,
@@ -99,4 +102,30 @@ export const articleEmbeddings = pgTable("article_embeddings", {
   model: text().notNull(),
   embedding: vector({ dimensions: EMBEDDING_DIMENSIONS }).notNull(),
   createdAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+});
+
+/**
+ * A trained preference model (logistic regression), newest row wins. Score of
+ * an article = embedding · weights + bias + sourceBias[source id]; positive
+ * means likely liked. Older rows are kept so a bad model can be compared or
+ * rolled back. Derived data: can always be retrained from feedback_events.
+ */
+export const preferenceModels = pgTable("preference_models", {
+  id: bigserial({ mode: "number" }).primaryKey(),
+  trainedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
+  /** The newest feedback event it learned from; a newer one means it is out of date. */
+  lastFeedbackEventId: bigint({ mode: "number" }).notNull(),
+  exampleCount: integer().notNull(),
+  /**
+   * Rated articles with an embedding when it was trained, uncapped. Only ever
+   * grows (ratings and their articles are never deleted), so a higher count
+   * means a rated article got its embedding since.
+   */
+  ratedEmbeddedCount: integer().notNull(),
+  /** The article_embeddings.model it was trained on; only those embeddings can be scored. */
+  embeddingModel: text().notNull(),
+  weights: vector({ dimensions: EMBEDDING_DIMENSIONS }).notNull(),
+  bias: doublePrecision().notNull(),
+  /** Learned offset per source id, as { "<source id>": number }. */
+  sourceBias: jsonb().$type<Record<string, number>>().notNull(),
 });
