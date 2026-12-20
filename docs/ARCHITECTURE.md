@@ -92,4 +92,8 @@ The code is public; the owner's data is not.
   migrations on a fresh Postgres, unit tests and Playwright (desktop and
   Android viewports). The owner merges.
 - Merging to `main` deploys to Fly once CI passes; migrations run as Fly's
-  release command. Per-PR preview deploys may come later.
+  release command.
+- Each PR from this repository deploys to one shared staging app
+  (`fly.staging.toml`) on a Neon `staging` branch, reset to production's data
+  before every deploy. Data is copied inside Neon, never through GitHub, and
+  the staging app has the same single-account GitHub login.

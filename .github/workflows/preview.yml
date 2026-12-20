@@ -1,0 +1,112 @@
+name: Preview
+
+# Deploys each pull request to one shared staging app (fly.staging.toml) with a
+# fresh copy of the production data, and posts the link on the PR. The last PR
+# pushed is the one running there. Skipped until the one-time setup in
+# docs/SETUP.md (section 7) is done, and always for PRs from forks, which get
+# no secrets and must never see the owner's data.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: preview
+  cancel-in-progress: false
+
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment:
+      name: staging
+      url: https://kleist-reader-staging.fly.dev
+    permissions:
+      contents: read
+      pull-requests: write # post the preview link on the PR
+    # Secrets are given only to the step that needs them, not to the whole job,
+    # so third-party actions never see them.
+    env:
+      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
+      APP_URL: https://kleist-reader-staging.fly.dev
+    steps:
+      - name: Check that previews are configured
+        id: configured
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          missing=""
+          for name in FLY_API_TOKEN NEON_API_KEY NEON_PROJECT_ID; do
+            if [ -z "${!name}" ]; then missing="$missing $name"; fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::warning::Not set:$missing. Skipping the preview; see docs/SETUP.md section 7."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Every preview starts from production's current data: the staging branch is
+      # reset to its parent (production), which drops whatever an earlier PR's
+      # migrations or edits left there. Nothing is copied through GitHub, so no
+      # data ends up in logs or artifacts of this public repository. If the deploy
+      # below then fails, the previous preview's code runs on this reset data.
+      - name: Reset the staging database to production
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          # Project-scoped: Neon has no branch-scoped keys, so it can reach production too.
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: npx --yes neonctl@9.22.2 branches reset staging --parent --project-id "$NEON_PROJECT_ID" --output json > /dev/null
+
+      - uses: actions/checkout@v5
+        if: steps.configured.outputs.ok == 'true'
+
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # v1.6
+        if: steps.configured.outputs.ok == 'true'
+
+      # The release command runs this PR's migrations against the staging branch.
+      - name: Deploy
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          # Deploy token scoped to the staging app only; it cannot touch production.
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+        run: flyctl deploy --config fly.staging.toml --remote-only --ha=false
+
+      - name: Smoke test
+        if: steps.configured.outputs.ok == 'true'
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS "$APP_URL/api/health"; then echo; exit 0; fi
+            sleep 6
+          done
+          echo "::error::$APP_URL/api/health did not answer"
+          exit 1
+
+      # One comment per PR, edited on every deploy so pushes don't pile up comments.
+      - name: Post the preview link on the PR
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          marker="<!-- preview-deploy -->"
+          body="$marker
+          **Preview:** $APP_URL (sign in with GitHub)
+
+          Deployed \`${HEAD_SHA:0:7}\` on $(date -u '+%Y-%m-%d %H:%M UTC') ([run]($RUN_URL)), on a fresh copy of the production data.
+
+          Swipes and other changes made here are wiped on the next preview deploy and never reach production. There is one preview app, so a push to another PR replaces this one."
+          id=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" | head -1)
+          if [ -n "$id" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/comments/$id" -f body="$body" > /dev/null
+          else
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -f body="$body" > /dev/null
+          fi
