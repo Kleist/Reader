@@ -31,6 +31,7 @@ async function fetchMe(): Promise<Auth> {
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
   const [view, setView] = useState<View>("queue");
+  const [readingListReset, setReadingListReset] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   // Shared so the reading list waits for any in-flight feedback/undo before fetching.
@@ -80,13 +81,18 @@ export function App() {
             banner={<PreviewBanner />}
             menuButton={menuButton}
             account={account}
+            active={!sourcesOpen}
+            resetSignal={readingListReset}
             outbox={outbox}
           />
         )}
         <NavMenu
           open={menuOpen}
           view={view}
-          onSelect={setView}
+          onSelect={(next) => {
+            setView(next);
+            if (next === "reading-list") setReadingListReset((n) => n + 1);
+          }}
           onOpenSources={() => setSourcesOpen(true)}
           onClose={() => setMenuOpen(false)}
         />

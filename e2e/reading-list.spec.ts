@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
+import { dragCard } from "./support/drag.ts";
 import { expect, test } from "./support/signedIn.ts";
 
 const [first, second, third] = syntheticArticles;
@@ -192,5 +193,168 @@ test("restores a swiped reading list article when saving feedback fails", async 
 
   await expect(page.getByRole("alert")).toContainText("Could not update that article.");
   await expect(page.getByText("1 saved")).toBeVisible();
+  await expect(page.getByRole("listitem")).toContainText(first.title);
+});
+
+async function saveAndOpenReadingList(page: Page, count: number) {
+  await page.goto("/");
+  for (let i = 0; i < count; i++) {
+    const next = syntheticArticles[i + 1];
+    await page.getByRole("button", { name: "Like", exact: true }).click();
+    if (next) {
+      await expect(page.getByRole("heading", { name: next.title, level: 2 })).toBeVisible();
+    }
+  }
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .getByRole("dialog", { name: "Navigation" })
+    .getByRole("button", { name: "Reading list" })
+    .click();
+  await expect(page.getByText(`${count} saved`)).toBeVisible();
+}
+
+test("clicking a reading list article opens its card and supports back, Escape, and menu navigation", async ({
+  page,
+}) => {
+  await saveAndOpenReadingList(page, 2);
+
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+  const content = page.getByRole("article").getByTestId("article-content");
+  await expect(content).toBeVisible();
+
+  const link = page.getByRole("link", { name: first.title });
+  await expect(link).toHaveAttribute("target", "_blank");
+  if (first.url) {
+    await expect(link).toHaveAttribute("href", first.url);
+  }
+
+  // Opening the menu and pressing Escape closes only the menu, not the card.
+  await page.getByRole("button", { name: "Menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Navigation" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+
+  // Selecting Reading list in the menu returns to the list.
+  await page.getByRole("button", { name: "Menu" }).click();
+  await menu.getByRole("button", { name: "Reading list" }).click();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+
+  // Opening again and pressing Escape returns to the list and restores focus.
+  const firstRowButton = page.getByRole("button", { name: new RegExp(first.title) });
+  await firstRowButton.click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+  const backButton = page.getByRole("button", { name: "Reading list" });
+  await expect(backButton).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await expect(firstRowButton).toBeFocused();
+
+  // Back button returns to the list as well.
+  await firstRowButton.click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+  await backButton.click();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await expect(firstRowButton).toBeFocused();
+});
+
+test("swiping an opened reading list card advances to the next article and returns to list after the last", async ({
+  page,
+  hasTouch,
+}) => {
+  const sent: unknown[] = [];
+  page.on("request", (req) => {
+    if (req.url().endsWith("/api/feedback") && req.method() === "POST") {
+      sent.push(req.postDataJSON());
+    }
+  });
+
+  await saveAndOpenReadingList(page, 3);
+
+  // Start in the middle so swiping the last item returns to the list with the first still saved.
+  await page.getByRole("button", { name: new RegExp(second.title) }).click();
+  await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
+
+  await dragCard(page, hasTouch, { dx: 180 });
+  await expect(page.getByRole("status")).toHaveText(`Marked as read: ${second.title}`);
+  await expect(page.getByText("2 saved")).toBeVisible();
+  await expect(page.getByRole("heading", { name: third.title, level: 2 })).toBeVisible();
+
+  await dragCard(page, hasTouch, { dx: -180 });
+  await expect(page.getByRole("status")).toHaveText(`Marked as not interesting: ${third.title}`);
+  await expect(page.getByText("1 saved")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await expect(page.getByRole("listitem")).toContainText(first.title);
+
+  // Opening and swiping the remaining article returns to the empty state.
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+  await dragCard(page, hasTouch, { dx: 180 });
+  await expect(page.getByText("0 saved")).toBeVisible();
+  await expect(page.getByText("Nothing saved yet")).toBeVisible();
+
+  await expect
+    .poll(() => sent.slice(-3))
+    .toEqual([
+      { articleId: second.id, gesture: "scrolledToEnd" },
+      { articleId: third.id, gesture: "swipeLeft" },
+      { articleId: first.id, gesture: "scrolledToEnd" },
+    ]);
+});
+
+test("card footer buttons mark reading list articles and advance", async ({ page }) => {
+  await saveAndOpenReadingList(page, 2);
+
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+
+  await page.getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.getByRole("status")).toHaveText(`Marked as read: ${first.title}`);
+  await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
+
+  await page.getByRole("button", { name: "Not interesting" }).click();
+  await expect(page.getByRole("status")).toHaveText(`Marked as not interesting: ${second.title}`);
+  await expect(page.getByText("Nothing saved yet")).toBeVisible();
+});
+
+test("returns to the reading list with an alert when loading an article card fails", async ({
+  page,
+}) => {
+  await saveAndOpenReadingList(page, 1);
+
+  await page.route(`**/api/articles/${first.id}`, (route) => route.fulfill({ status: 500 }));
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("alert")).toContainText("Could not load that article.");
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+
+  await page.route(`**/api/articles/${first.id}`, (route) =>
+    route.fulfill({ status: 401, json: { error: "Not signed in" } }),
+  );
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("alert")).toContainText("You have been signed out.");
+  await expect(page.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
+    "href",
+    "/api/auth/login",
+  );
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+});
+
+test("restores the article to the reading list when feedback fails from an opened card", async ({
+  page,
+  hasTouch,
+}) => {
+  await saveAndOpenReadingList(page, 1);
+
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+
+  await page.route("**/api/feedback", (route) => route.fulfill({ status: 500 }));
+  await dragCard(page, hasTouch, { dx: 180 });
+
+  await expect(page.getByRole("alert")).toContainText("Could not update that article.");
+  await expect(page.getByText("1 saved")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
   await expect(page.getByRole("listitem")).toContainText(first.title);
 });
