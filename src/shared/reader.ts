@@ -1,23 +1,42 @@
-import type { Gesture } from "./feedback.ts";
+import { z } from "zod";
+import { gestures } from "./feedback.ts";
 
 /**
  * The client's view of the reading queue: what the reading view needs to show
  * one article and to report a gesture on it. Field types follow the `articles`
  * table in src/db/schema.ts; dates travel as ISO 8601 strings.
  */
-export type ArticleCard = {
-  id: number;
-  title: string;
-  sourceTitle: string;
-  author: string | null;
-  url: string | null;
-  publishedAt: string | null;
+export const articleCardSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string(),
+  sourceTitle: z.string(),
+  author: z.string().nullable(),
+  url: z.string().nullable(),
+  publishedAt: z.iso.datetime({ offset: true }).nullable(),
   /** Untrusted HTML from the source: sanitize before rendering. */
-  contentHtml: string | null;
-};
+  contentHtml: z.string().nullable(),
+});
+export type ArticleCard = z.infer<typeof articleCardSchema>;
 
-export type FeedbackRequest = { articleId: number; gesture: Gesture };
+/** Body of GET /api/queue. */
+export const queueResponseSchema = z.object({ articles: z.array(articleCardSchema) });
 
+/** Body of POST /api/feedback. */
+export const feedbackRequestSchema = z.object({
+  articleId: z.number().int().positive(),
+  gesture: z.enum(gestures),
+});
+export type FeedbackRequest = z.infer<typeof feedbackRequestSchema>;
+
+/** The session is gone (expired or signed out elsewhere): the owner must sign in again. */
+export class SignedOutError extends Error {
+  constructor() {
+    super("Not signed in");
+    this.name = "SignedOutError";
+  }
+}
+
+/** Both methods reject with SignedOutError when the session is gone. */
 export interface ReaderClient {
   /** Unrated articles, best first. */
   fetchQueue(): Promise<ArticleCard[]>;
@@ -26,7 +45,7 @@ export interface ReaderClient {
 
 /**
  * A ReaderClient over a fixed list of articles, for development and tests
- * until the API has authenticated endpoints. Rated articles leave the queue.
+ * of the reading view. Rated articles leave the queue.
  */
 export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
   const sent: FeedbackRequest[] = [];

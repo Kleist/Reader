@@ -1,8 +1,8 @@
 import type { ArticleCard } from "../shared/reader.ts";
 
 /**
- * Made-up articles for development and tests, until the API serves the real
- * queue. Never put real subscriptions or articles here: the repo is public.
+ * Made-up articles for tests: e2e answers the queue API with these. Never
+ * put real subscriptions or articles here: the repo is public.
  */
 
 function paragraphs(topic: string, count: number): string {

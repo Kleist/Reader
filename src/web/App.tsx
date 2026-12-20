@@ -1,13 +1,11 @@
 import { useEffect, useState } from "react";
 import { z } from "zod";
-import { createMemoryReaderClient } from "../shared/reader.ts";
+import { createHttpReaderClient } from "./httpReaderClient.ts";
 import { ReadingView } from "./ReadingView.tsx";
-import { syntheticArticles } from "./syntheticArticles.ts";
 
 const meSchema = z.object({ login: z.string() });
 
-// Synthetic articles until the API has authenticated endpoints for the queue.
-const { client } = createMemoryReaderClient(syntheticArticles);
+const client = createHttpReaderClient();
 
 type Auth =
   | { state: "loading" }
