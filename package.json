@@ -7,8 +7,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "dev": "tsx watch src/server/main.ts",
-    "build": "tsc -p tsconfig.server.json",
+    "dev": "concurrently -k -n server,web \"tsx watch src/server/main.ts\" \"vite\"",
+    "build": "vite build && tsc -p tsconfig.server.json",
     "start": "node dist/server/server/main.js",
     "check": "biome check . && tsc --noEmit && tsc -p tsconfig.server.check.json",
     "fix": "biome check --write .",
@@ -16,13 +16,22 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
-    "hono": "^5.0.3"
+    "hono": "^5.0.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.11",
+    "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "tailwindcss": "^4.3.5",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
+    "vite": "^8.4.4",
     "vitest": "^5.1.2"
   }
 }
