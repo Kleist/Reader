@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic Atom feed, shaped like an ordinary blog. -->
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Blog</title>
+  <link href="https://blog.example.org/"/>
+  <id>https://blog.example.org/</id>
+  <updated>2026-12-10T12:00:00Z</updated>
+  <entry>
+    <title>Writing a parser</title>
+    <link rel="alternate" href="https://blog.example.org/posts/parser"/>
+    <id>tag:blog.example.org,2026:parser</id>
+    <published>2026-12-09T10:00:00Z</published>
+    <updated>2026-12-10T12:00:00Z</updated>
+    <author><name>Carol Example</name></author>
+    <summary>A summary.</summary>
+    <content type="html">&lt;p&gt;Parsing &lt;em&gt;carefully&lt;/em&gt;.&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <title>Untitled thoughts</title>
+    <link href="https://blog.example.org/posts/thoughts"/>
+    <id>tag:blog.example.org,2026:thoughts</id>
+    <updated>2026-12-01T09:30:00Z</updated>
+    <summary type="html">&lt;p&gt;Summary only.&lt;/p&gt;</summary>
+  </entry>
+</feed>

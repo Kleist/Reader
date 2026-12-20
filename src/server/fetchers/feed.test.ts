@@ -1,0 +1,93 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { parseFeed } from "./feed.ts";
+
+const fixture = (name: string) =>
+  readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8");
+
+describe("parseFeed", () => {
+  it("reads RSS 2.0 items, falling back to the link as id", () => {
+    expect(parseFeed(fixture("rss.xml"))).toEqual([
+      {
+        externalId: "example-news-1001",
+        title: "Bees & flowers",
+        url: "https://news.example.com/science/bees",
+        author: "Ada Example",
+        contentHtml: "<p>The full <b>story</b>.</p>",
+        publishedAt: new Date("2026-12-15T07:00:00Z"),
+      },
+      {
+        externalId: "https://news.example.com/science/summary-only",
+        title: "Summary only, no guid",
+        url: "https://news.example.com/science/summary-only",
+        author: "Bob Example",
+        contentHtml: "<p>Escaped summary.</p>",
+        publishedAt: null,
+      },
+    ]);
+  });
+
+  it("reads Atom entries, using the summary when there is no content", () => {
+    expect(parseFeed(fixture("atom.xml"))).toEqual([
+      {
+        externalId: "tag:blog.example.org,2026:parser",
+        title: "Writing a parser",
+        url: "https://blog.example.org/posts/parser",
+        author: "Carol Example",
+        contentHtml: "<p>Parsing <em>carefully</em>.</p>",
+        publishedAt: new Date("2026-12-09T10:00:00Z"),
+      },
+      {
+        externalId: "tag:blog.example.org,2026:thoughts",
+        title: "Untitled thoughts",
+        url: "https://blog.example.org/posts/thoughts",
+        author: null,
+        contentHtml: "<p>Summary only.</p>",
+        publishedAt: new Date("2026-12-01T09:30:00Z"),
+      },
+    ]);
+  });
+
+  it("reads lore.kernel.org-style Atom with xhtml content and only <updated>", () => {
+    const [message, ...rest] = parseFeed(fixture("lore.xml"));
+    expect(rest).toEqual([]);
+    expect(message).toMatchObject({
+      externalId: "urn:uuid:11111111-1111-4111-8111-111111111111",
+      title: "[PATCH v2 1/2] media: widget: Add <stream> support",
+      url: "https://lore.example.org/example-list/20261219-1-dev@example.org/",
+      author: "Dev Example",
+      publishedAt: new Date("2026-12-19T15:59:00Z"),
+    });
+    expect(message?.contentHtml).toContain("Add stream support to the widget driver.");
+    expect(message?.contentHtml).toContain("<pre");
+  });
+
+  it("keeps escaped text in HTML content escaped", () => {
+    const rss = `<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+      <title>t</title>
+      <item>
+        <guid>code</guid>
+        <content:encoded><![CDATA[<pre>&lt;script&gt;alert(1)&lt;/script&gt; a &amp; b</pre>]]></content:encoded>
+      </item>
+      <item><guid>escaped</guid><description>&lt;p&gt;x &amp;lt;y&amp;gt;&lt;/p&gt;</description></item>
+    </channel></rss>`;
+    expect(parseFeed(rss).map((a) => a.contentHtml)).toEqual([
+      "<pre>&lt;script&gt;alert(1)&lt;/script&gt; a &amp; b</pre>",
+      "<p>x &lt;y&gt;</p>",
+    ]);
+
+    const [lore] = parseFeed(fixture("lore.xml"));
+    expect(lore?.contentHtml).toContain("Signed-off-by: Dev Example &lt;dev@example.org&gt;");
+  });
+
+  it("drops links that are not http(s)", () => {
+    const rss = `<rss version="2.0"><channel><title>t</title>
+      <item><guid>1</guid><link>javascript:alert(1)</link></item>
+    </channel></rss>`;
+    expect(parseFeed(rss)[0]?.url).toBeNull();
+  });
+
+  it("refuses a document that is not a feed", () => {
+    expect(() => parseFeed("<html><body>Not a feed</body></html>")).toThrow();
+  });
+});
