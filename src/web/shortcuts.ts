@@ -1,7 +1,8 @@
 import type { SwipeGesture } from "./gestures.ts";
 
 /** What a desktop keyboard shortcut in the reading view does. */
-export type Shortcut = { kind: "rate"; gesture: SwipeGesture } | { kind: "scroll"; pages: number };
+export type Shortcut =
+  { kind: "rate"; gesture: SwipeGesture } | { kind: "scroll"; pages: number } | { kind: "help" };
 
 type Key = Pick<KeyboardEvent, "key" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">;
 
@@ -48,7 +49,22 @@ export const shortcutList: readonly ShortcutEntry[] = [
     description: "Scroll up a page",
     action: { kind: "scroll", pages: -PAGE },
   },
+  { keys: [{ key: "?" }], description: "Show or hide this help", action: { kind: "help" } },
 ];
+
+/** Whether a key press is typing rather than a shortcut, or belongs to an open dialog. */
+export function isForOtherUse(target: EventTarget | null): boolean {
+  // Any open dialog, wherever focus is: clicking a dialog's text moves focus to <body>.
+  if (isDialogOpen()) return true;
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+  );
+}
+
+export function isDialogOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}
 
 const matches = (spec: KeySpec, event: Key) =>
   spec.key === event.key && (spec.shift === undefined || spec.shift === event.shiftKey);
@@ -72,4 +88,18 @@ export function ariaKeysFor(gesture: SwipeGesture): string {
 
 function ariaKey(key: string): string {
   return key === " " ? "Space" : key;
+}
+
+/** How a key is shown to people: "→" rather than "ArrowRight". */
+export function keyLabel({ key, shift }: KeySpec): string {
+  const names: Record<string, string> = {
+    ArrowRight: "→",
+    ArrowLeft: "←",
+    ArrowUp: "↑",
+    ArrowDown: "↓",
+    " ": "Space",
+    Escape: "Esc",
+  };
+  const name = names[key] ?? key;
+  return shift ? `Shift + ${name}` : name;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ariaKeysFor, shortcutFor } from "./shortcuts.ts";
+import { ariaKeysFor, keyLabel, shortcutFor } from "./shortcuts.ts";
 
 const press = (key: string, modifiers: Partial<Record<"shiftKey" | "ctrlKey", boolean>> = {}) =>
   shortcutFor({
@@ -29,6 +29,10 @@ describe("shortcutFor", () => {
     expect(press(" ", { shiftKey: true })).toEqual({ kind: "scroll", pages: -0.9 });
   });
 
+  it("opens the help with ?", () => {
+    expect(press("?", { shiftKey: true })).toEqual({ kind: "help" });
+  });
+
   it("leaves other keys and browser shortcuts alone", () => {
     expect(press("x")).toBeNull();
     expect(press("L")).toBeNull();
@@ -40,5 +44,13 @@ describe("ariaKeysFor", () => {
   it("lists the keys for each rating", () => {
     expect(ariaKeysFor("swipeRight")).toBe("ArrowRight l");
     expect(ariaKeysFor("swipeLeft")).toBe("ArrowLeft h");
+  });
+});
+
+describe("keyLabel", () => {
+  it("shows arrows and space the way people read them", () => {
+    expect(keyLabel({ key: "ArrowRight" })).toBe("→");
+    expect(keyLabel({ key: " ", shift: true })).toBe("Shift + Space");
+    expect(keyLabel({ key: "j" })).toBe("j");
   });
 });

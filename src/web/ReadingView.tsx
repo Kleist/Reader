@@ -1,7 +1,9 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Feedback, feedbackFor, type Gesture } from "../shared/feedback.ts";
 import { type ArticleCard, type ReaderClient, SignedOutError } from "../shared/reader.ts";
 import { QueueCard } from "./QueueCard.tsx";
+import { ShortcutHelp } from "./ShortcutHelp.tsx";
+import { isDialogOpen, isForOtherUse, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   client: ReaderClient;
@@ -33,6 +35,20 @@ export function ReadingView({ client, account }: Props) {
   const [announcement, setAnnouncement] = useState("");
   const rated = useRef(new Set<number>());
   const loading = useRef(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+
+  // A layout effect, like QueueCard's shortcuts, so "?" works as soon as the view shows.
+  useLayoutEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if (shortcutFor(e)?.kind !== "help") return;
+      // "?" inside the open help closes it; elsewhere a text field may want the character.
+      if (!isDialogOpen() && isForOtherUse(e.target)) return;
+      e.preventDefault();
+      setHelpOpen((open) => !open);
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const refill = useCallback(() => {
     if (loading.current) return;
@@ -84,9 +100,19 @@ export function ReadingView({ client, account }: Props) {
         <h1 className="text-lg font-semibold">Reader</h1>
         <div className="flex items-center gap-4">
           {queue && <span className="text-sm text-gray-400">{queue.length} left</span>}
+          <button
+            type="button"
+            aria-keyshortcuts="?"
+            onClick={() => setHelpOpen(true)}
+            className="hidden size-7 items-center justify-center rounded-full border border-gray-700 text-sm text-gray-400 hover:bg-gray-800 hover:text-gray-200 pointer-fine:flex"
+            aria-label="Keyboard shortcuts"
+          >
+            ?
+          </button>
           {account}
         </div>
       </header>
+      <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
       <p role="status" className="sr-only">
         {announcement}
       </p>

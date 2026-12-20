@@ -22,7 +22,7 @@ import {
   swipeThreshold,
 } from "./gestures.ts";
 import { Kbd } from "./Kbd.tsx";
-import { ariaKeysFor, shortcutFor } from "./shortcuts.ts";
+import { ariaKeysFor, isForOtherUse, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   article: ArticleCard;
@@ -54,13 +54,6 @@ function startsInSidewaysScroller(target: EventTarget, card: HTMLElement): boole
     }
   }
   return false;
-}
-
-function isEditable(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-  );
 }
 
 function prefersReducedMotion(): boolean {
@@ -104,9 +97,9 @@ export function QueueCard({ article, next, onRate }: Props) {
   // A layout effect, so keys work as soon as the article is on screen, not one frame later.
   useLayoutEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.defaultPrevented || isEditable(e.target)) return;
+      if (e.defaultPrevented || isForOtherUse(e.target)) return;
       const shortcut = shortcutFor(e);
-      if (!shortcut) return;
+      if (!shortcut || shortcut.kind === "help") return;
       e.preventDefault();
       if (shortcut.kind === "rate") {
         fling(shortcut.gesture);
@@ -262,8 +255,7 @@ export function QueueCard({ article, next, onRate }: Props) {
           data-testid="shortcut-hint"
           className="mt-2 hidden text-center text-xs text-gray-500 pointer-fine:block"
         >
-          <Kbd>←</Kbd> <Kbd>h</Kbd> don't like · <Kbd>→</Kbd> <Kbd>l</Kbd> like · <Kbd>j</Kbd>{" "}
-          <Kbd>k</Kbd> <Kbd>space</Kbd> scroll
+          Press <Kbd>?</Kbd> for keyboard shortcuts
         </p>
       </footer>
     </>
