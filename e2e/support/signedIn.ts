@@ -13,6 +13,19 @@ export const test = base.extend({
   page: async ({ page }, use) => {
     const { client } = createMemoryReaderClient(syntheticArticles);
     await page.route("**/api/auth/me", (route) => route.fulfill({ json: { login: "e2e-user" } }));
+    await page.route("**/api/articles/*", async (route) => {
+      const rawId = new URL(route.request().url()).pathname.split("/").pop() ?? "";
+      if (!/^[1-9]\d*$/.test(rawId) || !Number.isSafeInteger(Number(rawId))) {
+        await route.fulfill({ status: 400, json: { error: "Invalid article id" } });
+        return;
+      }
+      try {
+        const article = await client.fetchArticle(Number(rawId));
+        await route.fulfill({ json: { article } });
+      } catch {
+        await route.fulfill({ status: 404, json: { error: "Unknown article" } });
+      }
+    });
     await page.route("**/api/queue", async (route) =>
       route.fulfill({ json: { articles: await client.fetchQueue() } }),
     );

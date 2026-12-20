@@ -25,6 +25,9 @@ export const articleCardSchema = articleHeadlineSchema.extend({
 });
 export type ArticleCard = z.infer<typeof articleCardSchema>;
 
+/** Body of GET /api/articles/:id. */
+export const articleResponseSchema = z.object({ article: articleCardSchema });
+
 /** Body of GET /api/queue. */
 export const queueResponseSchema = z.object({ articles: z.array(articleCardSchema) });
 
@@ -52,6 +55,8 @@ export class SignedOutError extends Error {
 
 /** Every method rejects with SignedOutError when the session is gone. */
 export interface ReaderClient {
+  /** One article with its full HTML, by id. */
+  fetchArticle(articleId: number): Promise<ArticleCard>;
   /** Unrated articles, best first. */
   fetchQueue(): Promise<ArticleCard[]>;
   /** All articles marked for read later, most likely interesting first. */
@@ -76,6 +81,11 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
     }
   };
   const client: ReaderClient = {
+    async fetchArticle(articleId) {
+      const article = articles.find((item) => item.id === articleId);
+      if (!article) throw new Error(`Unknown article ${articleId}`);
+      return article;
+    },
     async fetchQueue() {
       return articles.filter((article) => !rated.has(article.id));
     },
