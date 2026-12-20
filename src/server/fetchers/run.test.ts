@@ -106,4 +106,49 @@ describe.runIf(url)("fetchAllSources", () => {
       expect(stored?.lastFetchedAt).not.toBeNull();
     });
   });
+
+  it("does not re-fetch linked content for already-stored Hacker News stories", async () => {
+    await inRollback(db, async (tx) => {
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "hackernews", title: "HN" })
+        .returning();
+      if (!source) throw new Error("no source");
+
+      const pageUrl = "https://example.com/hn-story";
+      const pageHtml = `<!doctype html><html><body><article><h1>HN Story</h1><p>First paragraph of a synthetic linked article that is long enough for Readability to extract cleanly.</p><p>Second paragraph with enough prose to comfortably exceed the extraction threshold used by Readability.</p></article></body></html>`;
+      const requested: string[] = [];
+      const fetchFn: Fetch = async (input) => {
+        const target = String(input);
+        requested.push(target);
+        if (target === "https://hacker-news.firebaseio.com/v0/topstories.json") {
+          return Response.json([9001]);
+        }
+        if (target === "https://hacker-news.firebaseio.com/v0/item/9001.json") {
+          return Response.json({
+            id: 9001,
+            type: "story",
+            title: "HN Story",
+            url: pageUrl,
+            time: 1_800_000_000,
+          });
+        }
+        if (target === pageUrl) {
+          return new Response(pageHtml, {
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
+        }
+        return new Response("not found", { status: 404 });
+      };
+
+      expect(await fetchSource(tx, fetchFn, source)).toBe(1);
+      expect(await fetchSource(tx, fetchFn, source)).toBe(0);
+      expect(requested.filter((entry) => entry === pageUrl)).toHaveLength(1);
+      const [stored] = await tx
+        .select({ contentHtml: articles.contentHtml })
+        .from(articles)
+        .where(eq(articles.sourceId, source.id));
+      expect(stored?.contentHtml).toContain("First paragraph of a synthetic linked article");
+    });
+  });
 });
