@@ -139,6 +139,48 @@ test("prefers contentHtml over a direct image article URL", async ({ page }) => 
   await expect(content.locator("img")).toHaveCount(0);
 });
 
+test("strips inline sponsored blocks and ad embeds from article HTML", async ({ page }) => {
+  await page.route("**/api/queue", (route) =>
+    route.fulfill({
+      json: {
+        articles: [
+          {
+            id: 201,
+            title: "Essay with inline ad",
+            sourceTitle: "Synthetic Newsletter",
+            author: "Alex Example",
+            url: "https://example.com/essay",
+            publishedAt: "2026-12-18T10:00:00Z",
+            contentHtml: [
+              "<p>Real intro paragraph.</p>",
+              "<div><hr></div>",
+              "<h3>Try Example Tool (sponsored).</h3>",
+              '<figure><img src="https://example.com/ad.png" alt=""></figure>',
+              "<p>Promo copy.</p>",
+              '<p><a href="https://example.com/try">Try now</a></p>',
+              "<div><hr></div>",
+              '<div class="sponsorship-campaign-embed" data-component-name="SponsorshipCampaignToDOM"><p>Sponsor widget</p></div>',
+              "<h2>Conclusion</h2>",
+              "<p>Real closing paragraph.</p>",
+            ].join(""),
+          },
+        ],
+      },
+    }),
+  );
+
+  await page.goto("/");
+  const content = page.getByRole("article").getByTestId("article-content");
+  await expect(content.getByText("Real intro paragraph.")).toBeVisible();
+  await expect(content.getByRole("heading", { name: "Conclusion", level: 2 })).toBeVisible();
+  await expect(content.getByText("Real closing paragraph.")).toBeVisible();
+  await expect(content.getByText("Try Example Tool")).toHaveCount(0);
+  await expect(content.getByText("Promo copy.")).toHaveCount(0);
+  await expect(content.getByRole("link", { name: "Try now" })).toHaveCount(0);
+  await expect(content.locator("img")).toHaveCount(0);
+  await expect(content.getByText("Sponsor widget")).toHaveCount(0);
+});
+
 test("signing out leaves the reading view", async ({ page }) => {
   await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
   await page.goto("/");
