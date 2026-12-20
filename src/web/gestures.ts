@@ -77,3 +77,25 @@ export function isScrolledToEnd(
 ): boolean {
   return scrollHeight > clientHeight && scrollTop + clientHeight >= scrollHeight - tolerance;
 }
+
+/** How far, in pixels, you pull past an article's end before it counts as read. */
+export const PULL_TO_READ = 200;
+
+/** How full the pull-to-read meter is, from 0 to 1. */
+export function pullProgress(pulled: number): number {
+  return Math.min(1, Math.max(0, pulled / PULL_TO_READ));
+}
+
+const LINE_PX = 16;
+
+/**
+ * A wheel event's vertical movement in pixels, halved: a mouse notch is
+ * about 100px, so reading an article needs several deliberate notches.
+ */
+export function wheelPull(
+  { deltaY, deltaMode }: Pick<WheelEvent, "deltaY" | "deltaMode">,
+  pageHeight: number,
+): number {
+  const px = deltaMode === 1 ? deltaY * LINE_PX : deltaMode === 2 ? deltaY * pageHeight : deltaY;
+  return px / 2;
+}

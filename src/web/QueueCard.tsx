@@ -14,8 +14,9 @@ import {
   type DragIntent,
   dragIntent,
   flingOffset,
-  isScrolledToEnd,
   type PointerSample,
+  PULL_TO_READ,
+  pullProgress,
   releasedSwipe,
   releaseVelocity,
   type SwipeGesture,
@@ -23,6 +24,7 @@ import {
 } from "./gestures.ts";
 import { Kbd } from "./Kbd.tsx";
 import { ariaKeysFor, isForOtherUse, shortcutFor } from "./shortcuts.ts";
+import { usePullToRead } from "./usePullToRead.ts";
 
 type Props = {
   article: ArticleCard;
@@ -91,6 +93,13 @@ export function QueueCard({ article, next, onRate }: Props) {
     [onRate, reducedMotion],
   );
 
+  const readToEnd = useCallback(() => {
+    if (leaving.current) return;
+    leaving.current = true;
+    onRate("scrolledToEnd");
+  }, [onRate]);
+  const { pulled, nudge } = usePullToRead(scrollRef, readToEnd);
+
   // A card that leaves the screen mid-fling (e.g. on sign-out) must not rate afterwards.
   useEffect(() => () => window.clearTimeout(flingTimer.current), []);
 
@@ -105,6 +114,9 @@ export function QueueCard({ article, next, onRate }: Props) {
         fling(shortcut.gesture);
       } else {
         const scroller = scrollRef.current;
+        // At the end, scrolling further down pulls towards marking the article read.
+        // Only fresh presses: holding a key down must not carry on past the end by itself.
+        if (shortcut.pages > 0 && !e.repeat) nudge(PULL_TO_READ * shortcut.pages);
         scroller?.scrollBy({
           top: scroller.clientHeight * shortcut.pages,
           behavior: reducedMotion ? "instant" : "smooth",
@@ -113,7 +125,7 @@ export function QueueCard({ article, next, onRate }: Props) {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [fling, reducedMotion]);
+  }, [fling, reducedMotion, nudge]);
 
   function onPointerDown(e: PointerEvent<HTMLElement>) {
     if (leaving.current || !e.isPrimary || e.button !== 0) return;
@@ -213,22 +225,27 @@ export function QueueCard({ article, next, onRate }: Props) {
           >
             {dx > 0 ? "Like" : "Nope"}
           </div>
-          <div
-            ref={scrollRef}
-            className="h-full touch-pan-y overflow-y-auto overscroll-contain"
-            onScroll={(e) => {
-              if (leaving.current || !isScrolledToEnd(e.currentTarget)) return;
-              leaving.current = true;
-              onRate("scrolledToEnd");
-            }}
-          >
+          <div ref={scrollRef} className="h-full touch-pan-y overflow-y-auto overscroll-contain">
             <div className="min-h-full">
               <ArticleView article={article} />
             </div>
-            {/* Every article scrolls past its end, so reaching the bottom is deliberate. */}
-            <p className="flex h-1/3 items-end justify-center pb-8 text-sm text-gray-500">
-              Keep scrolling to mark as read
-            </p>
+            {/* Reaching the end is not enough: you pull past it, so it can't happen by accident. */}
+            <div className="flex h-1/3 flex-col items-center justify-end gap-3 pb-8 text-sm text-gray-500">
+              <p>{pulled > 0 ? "Keep going…" : "Pull up past the end to mark as read"}</p>
+              <div
+                role="progressbar"
+                aria-label="Mark as read"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={Math.round(pullProgress(pulled) * 100)}
+                className="h-1.5 w-40 overflow-hidden rounded-full bg-gray-800"
+              >
+                <div
+                  className="h-full rounded-full bg-emerald-400"
+                  style={{ width: `${pullProgress(pulled) * 100}%` }}
+                />
+              </div>
+            </div>
           </div>
         </article>
       </main>

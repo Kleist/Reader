@@ -4,9 +4,12 @@ import {
   dragIntent,
   flingOffset,
   isScrolledToEnd,
+  PULL_TO_READ,
+  pullProgress,
   releasedSwipe,
   releaseVelocity,
   swipeThreshold,
+  wheelPull,
 } from "./gestures.ts";
 
 describe("dragIntent", () => {
@@ -107,5 +110,26 @@ describe("isScrolledToEnd", () => {
 
   it("is false for content that does not scroll", () => {
     expect(isScrolledToEnd({ scrollTop: 0, clientHeight: 800, scrollHeight: 800 })).toBe(false);
+  });
+});
+
+describe("pullProgress", () => {
+  it("fills from nothing to full over PULL_TO_READ pixels", () => {
+    expect(pullProgress(0)).toBe(0);
+    expect(pullProgress(PULL_TO_READ / 2)).toBe(0.5);
+    expect(pullProgress(PULL_TO_READ * 3)).toBe(1);
+    expect(pullProgress(-50)).toBe(0);
+  });
+});
+
+describe("wheelPull", () => {
+  it("counts half of the wheel's movement in pixels", () => {
+    expect(wheelPull({ deltaY: 100, deltaMode: 0 }, 800)).toBe(50);
+    expect(wheelPull({ deltaY: 3, deltaMode: 1 }, 800)).toBe(24);
+    expect(wheelPull({ deltaY: 1, deltaMode: 2 }, 800)).toBe(400);
+  });
+
+  it("needs several mouse notches to read an article", () => {
+    expect(wheelPull({ deltaY: 100, deltaMode: 0 }, 800) * 3).toBeLessThan(PULL_TO_READ);
   });
 });
