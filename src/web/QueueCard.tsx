@@ -34,6 +34,8 @@ type Props = {
   onRate: (gesture: Gesture) => void;
   /** Set while a swipe animates off screen: calling it rates the article at once. */
   flying: RefObject<(() => void) | null>;
+  /** Whether keyboard shortcuts are active (false while another view is shown). */
+  active?: boolean;
 };
 
 type Drag = {
@@ -73,7 +75,7 @@ function prefersReducedMotion(): boolean {
 }
 
 /** The article at the head of the queue, with the actions that rate it. */
-export function QueueCard({ article, next, onRate, flying }: Props) {
+export function QueueCard({ article, next, onRate, flying, active = true }: Props) {
   const cardRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
@@ -127,6 +129,7 @@ export function QueueCard({ article, next, onRate, flying }: Props) {
 
   // A layout effect, so keys work as soon as the article is on screen, not one frame later.
   useLayoutEffect(() => {
+    if (!active) return;
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || isForOtherUse(e.target)) return;
       const shortcut = shortcutFor(e);
@@ -147,7 +150,7 @@ export function QueueCard({ article, next, onRate, flying }: Props) {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [fling, reducedMotion, nudge]);
+  }, [active, fling, reducedMotion, nudge]);
 
   function onPointerDown(e: PointerEvent<HTMLElement>) {
     if (leaving.current || !e.isPrimary || e.button !== 0) return;

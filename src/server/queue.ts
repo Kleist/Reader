@@ -5,6 +5,7 @@ import { articleEmbeddings, articles, feedbackEvents, sources } from "../db/sche
 import { feedbackFor } from "../shared/feedback.ts";
 import {
   type ArticleCard,
+  type ArticleHeadline,
   type FeedbackRequest,
   feedbackRequestSchema,
   type UndoRequest,
@@ -32,6 +33,27 @@ export const RECENCY_WEIGHT = 1;
  */
 export const SCORE_LIMIT = 4;
 
+type Model = Awaited<ReturnType<typeof latestModel>>;
+
+/**
+ * SQL expression for an article's clamped preference score from `model`.
+ * Before there is a model, and for articles not embedded yet (or embedded by
+ * another embedding model than the one it was trained on), the score is 0.
+ */
+function preferenceScore(model: Model) {
+  // `<#>` is pgvector's negative inner product.
+  return model
+    ? sql`case when ${articleEmbeddings.model} = ${model.embeddingModel}
+        then least(greatest(
+          -(${articleEmbeddings.embedding} <#> ${JSON.stringify(model.weights)}::vector)
+            + ${model.bias}::float8
+            + coalesce((${JSON.stringify(model.sourceBias)}::jsonb ->> ${articles.sourceId}::text)::float8, 0),
+          ${-SCORE_LIMIT}::float8), ${SCORE_LIMIT}::float8)
+        else 0 end`
+    : // Typed so Postgres never treats a bare `0` in ORDER BY as an ordinal column position.
+      sql`0::float8`;
+}
+
 /**
  * Unrated articles from enabled sources, best first: by the latest
  * preference model's score minus an age penalty. An article is unrated when
@@ -43,16 +65,7 @@ export const SCORE_LIMIT = 4;
 export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<ArticleCard[]> {
   const model = await latestModel(db);
   const ageDays = sql`greatest(0, extract(epoch from now() - coalesce(${articles.publishedAt}, ${articles.fetchedAt})) / 86400.0)`;
-  // `<#>` is pgvector's negative inner product.
-  const preference = model
-    ? sql`case when ${articleEmbeddings.model} = ${model.embeddingModel}
-        then least(greatest(
-          -(${articleEmbeddings.embedding} <#> ${JSON.stringify(model.weights)}::vector)
-            + ${model.bias}::float8
-            + coalesce((${JSON.stringify(model.sourceBias)}::jsonb ->> ${articles.sourceId}::text)::float8, 0),
-          ${-SCORE_LIMIT}::float8), ${SCORE_LIMIT}::float8)
-        else 0 end`
-    : sql`0`;
+  const preference = preferenceScore(model);
   const rows = await db
     .select({
       id: articles.id,
@@ -86,6 +99,34 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
 }
 
 /**
+ * All articles marked for read later, ordered with the most likely interesting
+ * article at the top (by preference model score, falling back to newest first).
+ */
+export async function loadReadingList(db: Executor): Promise<ArticleHeadline[]> {
+  const model = await latestModel(db);
+  const preference = preferenceScore(model);
+  const rows = await db
+    .select({
+      id: articles.id,
+      title: articles.title,
+      sourceTitle: sources.title,
+      author: articles.author,
+      url: articles.url,
+      publishedAt: articles.publishedAt,
+    })
+    .from(articles)
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
+    .where(eq(articles.readLater, true))
+    .orderBy(
+      desc(sql`${preference}`),
+      desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
+      desc(articles.id),
+    );
+  return rows.map((row) => ({ ...row, publishedAt: row.publishedAt?.toISOString() ?? null }));
+}
+
+/**
  * Stores a gesture as training data and applies what it means to the article
  * (read, saved for later). Returns false if the article does not exist.
  *
@@ -108,7 +149,10 @@ export async function recordFeedback(db: Executor, request: FeedbackRequest): Pr
       await tx
         .update(articles)
         .set({
-          ...(feedback.markRead && { readAt: sql`coalesce(${articles.readAt}, now())` }),
+          ...(feedback.markRead && {
+            readAt: sql`coalesce(${articles.readAt}, now())`,
+            readLater: false,
+          }),
           ...(feedback.readLater && { readLater: true }),
         })
         .where(eq(articles.id, article.id));
@@ -154,6 +198,8 @@ export function queueRoutes(db: Executor) {
   const app = new Hono();
 
   app.get("/queue", async (c) => c.json({ articles: await loadQueue(db) }));
+
+  app.get("/reading-list", async (c) => c.json({ articles: await loadReadingList(db) }));
 
   app.post("/feedback", async (c) => {
     const body = feedbackRequestSchema.safeParse(await c.req.json().catch(() => undefined));

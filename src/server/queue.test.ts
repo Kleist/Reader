@@ -11,10 +11,10 @@ import {
   preferenceModels,
   sources,
 } from "../db/schema.ts";
-import { queueResponseSchema } from "../shared/reader.ts";
+import { queueResponseSchema, readingListResponseSchema } from "../shared/reader.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
-import { loadQueue, recordFeedback, undoFeedback } from "./queue.ts";
+import { loadQueue, loadReadingList, recordFeedback, undoFeedback } from "./queue.ts";
 import { startSession } from "./session.ts";
 
 const url = process.env.DATABASE_URL;
@@ -287,9 +287,91 @@ describe.runIf(url)("reading queue", () => {
     });
   });
 
+  it("loads all read-later articles, most likely interesting first", async () => {
+    await inRollback(db, async (tx) => {
+      await tx.delete(preferenceModels);
+      const axis = (i: number) =>
+        Array.from({ length: EMBEDDING_DIMENSIONS }, (_, j) => (j === i ? 1 : 0));
+      const source = await addSource(tx, "reading-list");
+      const day = 86_400_000;
+      const now = Date.now();
+      const likedOld = await addArticle(tx, source, "saved-liked-old", new Date(now - 60 * day));
+      const neutralNew = await addArticle(tx, source, "saved-neutral-new", new Date(now - day));
+      const dislikedNew = await addArticle(
+        tx,
+        source,
+        "saved-disliked-new",
+        new Date(now - day / 2),
+      );
+      const skipped = await addArticle(tx, source, "skipped", new Date(now));
+      const read = await addArticle(tx, source, "read", new Date(now));
+      await tx.insert(articleEmbeddings).values([
+        { articleId: likedOld, model: "fake", embedding: axis(0) },
+        { articleId: dislikedNew, model: "fake", embedding: axis(1) },
+      ]);
+      const weights = Array.from({ length: EMBEDDING_DIMENSIONS }, (_, j) =>
+        j === 0 ? 3 : j === 1 ? -3 : 0,
+      );
+      await tx.insert(preferenceModels).values({
+        lastFeedbackEventId: 0,
+        exampleCount: 10,
+        ratedEmbeddedCount: 10,
+        embeddingModel: "fake",
+        weights,
+        bias: 0,
+        sourceBias: {},
+      });
+      await recordFeedback(tx, { articleId: likedOld, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: neutralNew, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: dislikedNew, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: skipped, gesture: "swipeLeft" });
+      await recordFeedback(tx, { articleId: read, gesture: "scrolledToEnd" });
+
+      const list = await loadReadingList(tx);
+      const mine = list.filter((a) => a.sourceTitle === "reading-list").map((a) => a.id);
+      expect(mine).toEqual([likedOld, neutralNew, dislikedNew]);
+    });
+  });
+
+  it("removes saved articles from the reading list when marked read or dismissed", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "reading-list-actions");
+      const now = Date.now();
+      const markedRead = await addArticle(tx, source, "marked-read", new Date(now));
+      const dismissed = await addArticle(tx, source, "dismissed", new Date(now - 1000));
+      const kept = await addArticle(tx, source, "kept", new Date(now - 2000));
+      await recordFeedback(tx, { articleId: markedRead, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: dismissed, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: kept, gesture: "swipeRight" });
+
+      await recordFeedback(tx, { articleId: markedRead, gesture: "scrolledToEnd" });
+      await recordFeedback(tx, { articleId: dismissed, gesture: "swipeLeft" });
+
+      const list = await loadReadingList(tx);
+      const mine = list.filter((a) => a.sourceTitle === "reading-list-actions").map((a) => a.id);
+      expect(mine).toEqual([kept]);
+    });
+  });
+
+  it("serves the reading list over the API when signed in", async () => {
+    const cookie = await sessionCookie();
+    await inRollback(db, async (tx) => {
+      const app = createApp({ auth, db: tx });
+      const source = await addSource(tx, "api-list");
+      const id = await addArticle(tx, source, "saved", new Date("2099-01-01T00:00:00Z"));
+      await recordFeedback(tx, { articleId: id, gesture: "swipeRight" });
+
+      const res = await app.request("/api/reading-list", { headers: { cookie } });
+      expect(res.status).toBe(200);
+      const body = readingListResponseSchema.parse(await res.json());
+      expect(body.articles.some((a) => a.id === id)).toBe(true);
+    });
+  });
+
   it("keeps the queue and feedback private", async () => {
     const app = createApp({ auth, db });
     expect((await app.request("/api/queue")).status).toBe(401);
+    expect((await app.request("/api/reading-list")).status).toBe(401);
     const res = await app.request("/api/feedback", {
       method: "POST",
       headers: { "content-type": "application/json" },

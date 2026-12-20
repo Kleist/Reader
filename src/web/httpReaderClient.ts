@@ -1,4 +1,9 @@
-import { queueResponseSchema, type ReaderClient, SignedOutError } from "../shared/reader.ts";
+import {
+  queueResponseSchema,
+  type ReaderClient,
+  readingListResponseSchema,
+  SignedOutError,
+} from "../shared/reader.ts";
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 
@@ -10,6 +15,12 @@ export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(u
       if (res.status === 401) throw new SignedOutError();
       if (!res.ok) throw new Error(`GET /api/queue failed: ${res.status}`);
       return queueResponseSchema.parse(await res.json()).articles;
+    },
+    async fetchReadingList() {
+      const res = await fetchFn("/api/reading-list");
+      if (res.status === 401) throw new SignedOutError();
+      if (!res.ok) throw new Error(`GET /api/reading-list failed: ${res.status}`);
+      return readingListResponseSchema.parse(await res.json()).articles;
     },
     async sendFeedback(request) {
       const res = await fetchFn("/api/feedback", {

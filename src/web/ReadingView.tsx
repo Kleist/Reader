@@ -1,10 +1,18 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type Feedback, feedbackFor, type Gesture } from "../shared/feedback.ts";
 import { type ArticleCard, type ReaderClient, SignedOutError } from "../shared/reader.ts";
 import { VersionLink } from "./PreviewBanner.tsx";
 import { QueueCard } from "./QueueCard.tsx";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
-import { isDialogOpen, isForOtherUse, shortcutFor } from "./shortcuts.ts";
+import { isForOtherUse, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   client: ReaderClient;
@@ -12,6 +20,12 @@ type Props = {
   account: ReactNode;
   /** Optional banner rendered above the header, such as the PR preview indicator. */
   banner?: ReactNode;
+  /** Optional burger menu button, shown in the header. */
+  menuButton?: ReactNode;
+  /** Whether keyboard shortcuts are active (false while another view is shown). */
+  active?: boolean;
+  /** Shared outbox ref so other views can wait for in-flight feedback/undo writes. */
+  outbox?: RefObject<Promise<void>>;
 };
 
 /** Ask the server for more articles when this few are left, so the queue never runs dry. */
@@ -35,7 +49,14 @@ function describe(feedback: Feedback): string {
 }
 
 /** The triage view: one article at a time, every gesture sent as feedback. */
-export function ReadingView({ client, account, banner }: Props) {
+export function ReadingView({
+  client,
+  account,
+  banner,
+  menuButton,
+  active = true,
+  outbox: sharedOutbox,
+}: Props) {
   const [queue, setQueue] = useState<ArticleCard[] | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -45,7 +66,8 @@ export function ReadingView({ client, account, banner }: Props) {
   const history = useRef<Rating[]>([]);
   // Ratings and undos go to the server one at a time, in order: an undo must
   // never overtake the rating it cancels, nor a rating given after it.
-  const outbox = useRef<Promise<void>>(Promise.resolve());
+  const localOutbox = useRef<Promise<void>>(Promise.resolve());
+  const outbox = sharedOutbox ?? localOutbox;
   // A swipe still animating off screen, which undo finishes first.
   const flying = useRef<(() => void) | null>(null);
   const [canUndo, setCanUndo] = useState(false);
@@ -75,11 +97,14 @@ export function ReadingView({ client, account, banner }: Props) {
     if (left === undefined || left === REFILL_AT || left === 0) refill();
   }, [left, refill]);
 
-  const send = useCallback((request: () => Promise<void>) => {
-    const sent = outbox.current.then(request);
-    outbox.current = sent.catch(() => {});
-    return sent;
-  }, []);
+  const send = useCallback(
+    (request: () => Promise<void>) => {
+      const sent = outbox.current.then(request);
+      outbox.current = sent.catch(() => {});
+      return sent;
+    },
+    [outbox],
+  );
 
   const rate = useCallback(
     (article: ArticleCard, gesture: Gesture) => {
@@ -123,11 +148,12 @@ export function ReadingView({ client, account, banner }: Props) {
 
   // A layout effect, like QueueCard's shortcuts, so keys work as soon as the view shows.
   useLayoutEffect(() => {
+    if (!active) return;
     function onKeyDown(e: KeyboardEvent) {
       const kind = shortcutFor(e)?.kind;
       if (kind !== "help" && kind !== "undo") return;
-      // "?" inside the open help closes it; elsewhere a text field may want the character.
-      if (kind === "undo" ? isForOtherUse(e.target) : !isDialogOpen() && isForOtherUse(e.target)) {
+      // "?" inside the open help closes it; elsewhere (including another dialog) it stays blocked.
+      if (kind === "undo" ? isForOtherUse(e.target) : !helpOpen && isForOtherUse(e.target)) {
         return;
       }
       e.preventDefault();
@@ -136,7 +162,7 @@ export function ReadingView({ client, account, banner }: Props) {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [undo]);
+  }, [active, helpOpen, undo]);
 
   const current = queue?.[0];
 
@@ -144,9 +170,12 @@ export function ReadingView({ client, account, banner }: Props) {
     <div className="flex h-dvh flex-col overflow-hidden">
       {banner}
       <header className="flex items-center justify-between border-b border-gray-800 px-4 py-2">
-        <div className="flex items-baseline gap-2">
-          <h1 className="text-lg font-semibold">Reader</h1>
-          <VersionLink />
+        <div className="flex items-center gap-2">
+          {menuButton}
+          <div className="flex items-baseline gap-2">
+            <h1 className="text-lg font-semibold">Reader</h1>
+            <VersionLink />
+          </div>
         </div>
         <div className="flex items-center gap-4">
           {queue && <span className="text-sm text-gray-400">{queue.length} left</span>}
@@ -194,6 +223,7 @@ export function ReadingView({ client, account, banner }: Props) {
           next={queue?.[1]}
           onRate={(gesture) => rate(current, gesture)}
           flying={flying}
+          active={active}
         />
       ) : (
         <main className="relative flex-1 overflow-hidden">

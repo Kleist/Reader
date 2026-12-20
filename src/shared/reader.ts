@@ -1,18 +1,25 @@
 import { z } from "zod";
-import { gestures } from "./feedback.ts";
+import { feedbackFor, gestures } from "./feedback.ts";
 
 /**
- * The client's view of the reading queue: what the reading view needs to show
- * one article and to report a gesture on it. Field types follow the `articles`
- * table in src/db/schema.ts; dates travel as ISO 8601 strings.
+ * The headline fields shared between the reading queue and the reading list.
+ * Field types follow the `articles` table in src/db/schema.ts; dates travel as ISO 8601 strings.
  */
-export const articleCardSchema = z.object({
+export const articleHeadlineSchema = z.object({
   id: z.number().int().positive(),
   title: z.string(),
   sourceTitle: z.string(),
   author: z.string().nullable(),
   url: z.string().nullable(),
   publishedAt: z.iso.datetime({ offset: true }).nullable(),
+});
+export type ArticleHeadline = z.infer<typeof articleHeadlineSchema>;
+
+/**
+ * The client's view of the reading queue: what the reading view needs to show
+ * one article and to report a gesture on it.
+ */
+export const articleCardSchema = articleHeadlineSchema.extend({
   /** Untrusted HTML from the source: sanitize before rendering. */
   contentHtml: z.string().nullable(),
 });
@@ -20,6 +27,9 @@ export type ArticleCard = z.infer<typeof articleCardSchema>;
 
 /** Body of GET /api/queue. */
 export const queueResponseSchema = z.object({ articles: z.array(articleCardSchema) });
+
+/** Body of GET /api/reading-list. */
+export const readingListResponseSchema = z.object({ articles: z.array(articleHeadlineSchema) });
 
 /** Body of POST /api/feedback. */
 export const feedbackRequestSchema = z.object({
@@ -44,6 +54,8 @@ export class SignedOutError extends Error {
 export interface ReaderClient {
   /** Unrated articles, best first. */
   fetchQueue(): Promise<ArticleCard[]>;
+  /** All articles marked for read later, most likely interesting first. */
+  fetchReadingList(): Promise<ArticleHeadline[]>;
   sendFeedback(request: FeedbackRequest): Promise<void>;
   /** Cancels the article's latest rating, which puts it back in the queue. */
   undoFeedback(request: UndoRequest): Promise<void>;
@@ -57,6 +69,7 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
   const sent: FeedbackRequest[] = [];
   const undone: UndoRequest[] = [];
   const rated = new Set<number>();
+  const readLater = new Set<number>();
   const known = (articleId: number) => {
     if (!articles.some((article) => article.id === articleId)) {
       throw new Error(`Unknown article ${articleId}`);
@@ -66,15 +79,27 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
     async fetchQueue() {
       return articles.filter((article) => !rated.has(article.id));
     },
+    async fetchReadingList() {
+      return articles
+        .filter((article) => readLater.has(article.id))
+        .map(({ contentHtml: _, ...headline }) => headline);
+    },
     async sendFeedback(request) {
       known(request.articleId);
       sent.push(request);
       rated.add(request.articleId);
+      const feedback = feedbackFor(request.gesture);
+      if (feedback.readLater) {
+        readLater.add(request.articleId);
+      } else if (feedback.markRead) {
+        readLater.delete(request.articleId);
+      }
     },
     async undoFeedback(request) {
       known(request.articleId);
       undone.push(request);
       rated.delete(request.articleId);
+      readLater.delete(request.articleId);
     },
   };
   return {
