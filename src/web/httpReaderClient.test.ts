@@ -38,10 +38,28 @@ describe("createHttpReaderClient", () => {
     await expect(createHttpReaderClient(fetchFn).fetchQueue()).rejects.toThrow("500");
   });
 
+  it("reads the reading list from the API", async () => {
+    const { contentHtml: _, ...headline } = article;
+    const { fetchFn, calls } = fakeFetch(Response.json({ articles: [headline] }));
+    expect(await createHttpReaderClient(fetchFn).fetchReadingList()).toEqual([headline]);
+    expect(calls[0]?.url).toBe("/api/reading-list");
+  });
+
+  it("rejects a reading list response of the wrong shape", async () => {
+    const { fetchFn } = fakeFetch(Response.json({ articles: [{ id: "7" }] }));
+    await expect(createHttpReaderClient(fetchFn).fetchReadingList()).rejects.toThrow();
+  });
+
+  it("fails when the reading list request fails", async () => {
+    const { fetchFn } = fakeFetch(Response.json({ error: "Oops" }, { status: 500 }));
+    await expect(createHttpReaderClient(fetchFn).fetchReadingList()).rejects.toThrow("500");
+  });
+
   it("reports a lost session as signed out", async () => {
     const signedOut = () => Response.json({ error: "Not signed in" }, { status: 401 });
     const client = createHttpReaderClient(async () => signedOut());
     await expect(client.fetchQueue()).rejects.toBeInstanceOf(SignedOutError);
+    await expect(client.fetchReadingList()).rejects.toBeInstanceOf(SignedOutError);
     await expect(
       client.sendFeedback({ articleId: 7, gesture: "swipeLeft" }),
     ).rejects.toBeInstanceOf(SignedOutError);
