@@ -47,12 +47,19 @@ type Drag = {
 const FLING_MS = 200;
 
 /** Whether a drag starts on content that scrolls sideways itself, like a wide code block. */
-function startsInSidewaysScroller(target: EventTarget, card: HTMLElement): boolean {
+function startsInSidewaysScroller(
+  target: EventTarget,
+  card: HTMLElement,
+  verticalScroller: HTMLElement | null,
+): boolean {
   for (
     let el = target instanceof Element ? target : null;
     el && el !== card;
     el = el.parentElement
   ) {
+    // Setting overflow-y: auto makes the browser compute overflow-x: auto on the card's
+    // vertical scroller; skipping it keeps one wide element from disabling swiping everywhere.
+    if (el === verticalScroller) continue;
     const { overflowX } = getComputedStyle(el);
     if ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth) {
       return true;
@@ -144,7 +151,7 @@ export function QueueCard({ article, next, onRate, flying }: Props) {
 
   function onPointerDown(e: PointerEvent<HTMLElement>) {
     if (leaving.current || !e.isPrimary || e.button !== 0) return;
-    if (startsInSidewaysScroller(e.target, e.currentTarget)) return;
+    if (startsInSidewaysScroller(e.target, e.currentTarget, scrollRef.current)) return;
     draggedAway.current = false;
     drag.current = {
       pointerId: e.pointerId,
