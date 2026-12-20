@@ -21,8 +21,10 @@ test("the buttons rate the article and advance", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Like", exact: true }).click();
   await expect(page.getByRole("heading", articleHeading(1))).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText(`Liked and saved for later: ${title(0)}`);
   await page.getByRole("button", { name: "Don't like" }).click();
   await expect(page.getByRole("heading", articleHeading(2))).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText(`Disliked: ${title(1)}`);
 });
 
 test("shows an empty state when the queue is done", async ({ page }) => {

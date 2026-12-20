@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import type { Gesture } from "../shared/feedback.ts";
+import { type Feedback, feedbackFor, type Gesture } from "../shared/feedback.ts";
 import type { ArticleCard, ReaderClient } from "../shared/reader.ts";
 import { ArticleView } from "./ArticleView.tsx";
 
@@ -9,10 +9,16 @@ type Props = {
   account: ReactNode;
 };
 
+function describe(feedback: Feedback): string {
+  if (feedback.label === -1) return "Disliked";
+  return feedback.readLater ? "Liked and saved for later" : "Read and liked";
+}
+
 /** The triage view: one article at a time, every gesture sent as feedback. */
 export function ReadingView({ client, account }: Props) {
   const [queue, setQueue] = useState<ArticleCard[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState("");
   const rated = useRef(new Set<number>());
 
   useEffect(() => {
@@ -30,12 +36,13 @@ export function ReadingView({ client, account }: Props) {
   }, [client]);
 
   const rate = useCallback(
-    (articleId: number, gesture: Gesture) => {
+    (article: ArticleCard, gesture: Gesture) => {
       // Each article is rated once, even if a swipe and a scroll race.
-      if (rated.current.has(articleId)) return;
-      rated.current.add(articleId);
-      setQueue((q) => q?.filter((article) => article.id !== articleId) ?? null);
-      client.sendFeedback({ articleId, gesture }).catch((cause: unknown) => {
+      if (rated.current.has(article.id)) return;
+      rated.current.add(article.id);
+      setQueue((q) => q?.filter((a) => a.id !== article.id) ?? null);
+      setAnnouncement(`${describe(feedbackFor(gesture))}: ${article.title}`);
+      client.sendFeedback({ articleId: article.id, gesture }).catch((cause: unknown) => {
         console.error(cause);
         setError("Could not save your last rating.");
       });
@@ -54,6 +61,9 @@ export function ReadingView({ client, account }: Props) {
           {account}
         </div>
       </header>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
       {error && (
         <p role="alert" className="bg-red-950 px-4 py-2 text-sm text-red-200">
           {error}
@@ -81,14 +91,14 @@ export function ReadingView({ client, account }: Props) {
         <footer className="flex justify-center gap-4 border-t border-gray-800 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
           <button
             type="button"
-            onClick={() => rate(current.id, "swipeLeft")}
+            onClick={() => rate(current, "swipeLeft")}
             className="flex-1 rounded-full border border-gray-700 px-5 py-2 font-medium text-gray-200 hover:bg-gray-800 md:flex-none"
           >
             Don't like
           </button>
           <button
             type="button"
-            onClick={() => rate(current.id, "swipeRight")}
+            onClick={() => rate(current, "swipeRight")}
             className="flex-1 rounded-full bg-sky-600 px-5 py-2 font-medium text-white hover:bg-sky-500 md:flex-none"
           >
             Like
