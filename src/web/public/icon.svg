@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <title>Reader</title>
+  <!-- Background. generate-icons.ts squares the corners for maskable and Apple icons. -->
+  <rect id="bg" width="512" height="512" rx="112" fill="#111827"/>
+  <!-- A stack of article cards; everything sits inside the central 80% maskable safe zone. -->
+  <rect x="176" y="116" width="160" height="240" rx="24" fill="#374151"/>
+  <rect x="152" y="146" width="208" height="240" rx="26" fill="#6b7280"/>
+  <rect x="128" y="180" width="256" height="216" rx="28" fill="#38bdf8"/>
+  <rect x="164" y="220" width="184" height="28" rx="10" fill="#111827"/>
+  <rect x="164" y="272" width="184" height="16" rx="8" fill="#0c4a6e"/>
+  <rect x="164" y="304" width="184" height="16" rx="8" fill="#0c4a6e"/>
+  <rect x="164" y="336" width="120" height="16" rx="8" fill="#0c4a6e"/>
+</svg>
