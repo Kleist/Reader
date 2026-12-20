@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fetchArticleContent } from "./content.ts";
+import { fetchArticleContent, type HostLookup } from "./content.ts";
 import { type Fetch, httpGet } from "./http.ts";
 import type { FetchedArticle } from "./store.ts";
 import { httpUrl } from "./url.ts";
@@ -27,6 +27,8 @@ const item = z
 export type HackerNewsOptions = {
   /** Returns external ids whose content is already stored and should not be re-fetched. */
   skipContent?: (externalIds: string[]) => Promise<ReadonlySet<string>>;
+  /** Overrides DNS resolution for linked-page SSRF checks (used in tests). */
+  lookup?: HostLookup;
 };
 
 async function getJson<T>(fetchFn: Fetch, url: string, schema: z.ZodType<T>): Promise<T> {
@@ -82,7 +84,10 @@ export async function fetchHackerNews(
       const entry = toFetch[next];
       next += 1;
       if (entry?.safeUrl) {
-        fetched.set(entry.externalId, await fetchArticleContent(fetchFn, entry.safeUrl));
+        fetched.set(
+          entry.externalId,
+          await fetchArticleContent(fetchFn, entry.safeUrl, options.lookup),
+        );
       }
     }
   };
@@ -94,7 +99,7 @@ export async function fetchHackerNews(
     title,
     url: safeUrl ?? `https://news.ycombinator.com/item?id=${story.id}`,
     author: story.by ?? null,
-    contentHtml: story.text ?? fetched.get(externalId) ?? null,
+    contentHtml: story.text || fetched.get(externalId) || null,
     publishedAt: story.time === undefined ? null : new Date(story.time * 1000),
   }));
 }
