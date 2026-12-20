@@ -47,7 +47,11 @@ export async function fetchSource(db: Executor, fetchFn: Fetch, source: Source):
   await db
     .update(sources)
     .set({ ...validators, lastFetchedAt: new Date() })
-    .where(eq(sources.id, source.id));
+    .where(
+      source.kind === "feed" && source.url !== null
+        ? and(eq(sources.id, source.id), eq(sources.url, source.url))
+        : eq(sources.id, source.id),
+    );
   return added;
 }
 
