@@ -1,0 +1,108 @@
+import { randomBytes } from "node:crypto";
+import { Hono } from "hono";
+import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { z } from "zod";
+import type { AuthConfig } from "./env.ts";
+import { endSession, readSession, startSession } from "./session.ts";
+
+/** The subset of fetch used to talk to GitHub; injectable so tests need no network. */
+export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
+
+const STATE_COOKIE = "oauth_state";
+const STATE_MAX_AGE_SECONDS = 10 * 60;
+
+const callbackQuerySchema = z.object({ code: z.string().min(1), state: z.string().min(1) });
+const tokenResponseSchema = z.object({ access_token: z.string().min(1) });
+const userResponseSchema = z.object({ login: z.string().min(1) });
+
+export function isAllowedLogin(config: AuthConfig, login: string) {
+  return login.toLowerCase() === config.allowedGithubLogin.toLowerCase();
+}
+
+async function fetchGithubLogin(config: AuthConfig, fetchFn: FetchFn, code: string) {
+  try {
+    const tokenRes = await fetchFn("https://github.com/login/oauth/access_token", {
+      method: "POST",
+      headers: { accept: "application/json", "content-type": "application/json" },
+      body: JSON.stringify({
+        client_id: config.githubClientId,
+        client_secret: config.githubClientSecret,
+        code,
+      }),
+    });
+    // GitHub answers a bad or reused code with 200 and an error body, which fails this parse.
+    const token = tokenResponseSchema.safeParse(await tokenRes.json());
+    if (!tokenRes.ok || !token.success) return undefined;
+
+    const userRes = await fetchFn("https://api.github.com/user", {
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: `Bearer ${token.data.access_token}`,
+        "user-agent": "Reader",
+      },
+    });
+    const user = userResponseSchema.safeParse(await userRes.json());
+    if (!userRes.ok || !user.success) return undefined;
+    return user.data.login;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * GitHub OAuth web flow, mounted at /api/auth. The OAuth app's registered
+ * callback URL decides where GitHub sends the browser back to, so no
+ * redirect_uri is sent.
+ */
+export function authRoutes(config: AuthConfig, fetchFn: FetchFn) {
+  const sessionOptions = { secret: config.sessionSecret, secure: config.secureCookies };
+  const stateCookieOptions = { path: "/api/auth", secure: config.secureCookies };
+  const app = new Hono();
+
+  app.get("/login", async (c) => {
+    // Ties the callback to a login this browser started, against login CSRF.
+    const state = randomBytes(32).toString("base64url");
+    await setSignedCookie(c, STATE_COOKIE, state, config.sessionSecret, {
+      ...stateCookieOptions,
+      httpOnly: true,
+      sameSite: "Lax",
+      maxAge: STATE_MAX_AGE_SECONDS,
+    });
+    const url = new URL("https://github.com/login/oauth/authorize");
+    url.searchParams.set("client_id", config.githubClientId);
+    url.searchParams.set("state", state);
+    url.searchParams.set("allow_signup", "false");
+    return c.redirect(url.toString());
+  });
+
+  app.get("/callback", async (c) => {
+    const query = callbackQuerySchema.safeParse(c.req.query());
+    const expectedState = await getSignedCookie(c, config.sessionSecret, STATE_COOKIE);
+    deleteCookie(c, STATE_COOKIE, stateCookieOptions);
+    if (!query.success || !expectedState || query.data.state !== expectedState) {
+      return c.text("Sign-in failed: the request did not match. Try again.", 400);
+    }
+
+    const login = await fetchGithubLogin(config, fetchFn, query.data.code);
+    if (login === undefined) return c.text("Sign-in failed: GitHub did not confirm the user.", 502);
+    if (!isAllowedLogin(config, login)) return c.text("This GitHub account is not allowed.", 403);
+
+    await startSession(c, login, sessionOptions);
+    return c.redirect("/");
+  });
+
+  app.post("/logout", (c) => {
+    endSession(c, sessionOptions);
+    return c.body(null, 204);
+  });
+
+  app.get("/me", async (c) => {
+    const login = await readSession(c, config.sessionSecret);
+    if (login === undefined || !isAllowedLogin(config, login)) {
+      return c.json({ error: "Not signed in" }, 401);
+    }
+    return c.json({ login });
+  });
+
+  return app;
+}

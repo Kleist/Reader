@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import { createApp } from "./app.ts";
+import type { FetchFn } from "./auth.ts";
+import type { AuthConfig } from "./env.ts";
+
+const auth: AuthConfig = {
+  githubClientId: "test-client-id",
+  githubClientSecret: "test-client-secret",
+  sessionSecret: "s".repeat(32),
+  allowedGithubLogin: "OctoCat",
+  secureCookies: true,
+};
+
+/** Fakes GitHub's token and user endpoints; the user is `login`. */
+function fakeGithub(login: string) {
+  const requests: { url: string; init: RequestInit }[] = [];
+  const fetchFn: FetchFn = async (url, init) => {
+    requests.push({ url, init });
+    if (url === "https://github.com/login/oauth/access_token") {
+      return Response.json({ access_token: "gho_test", token_type: "bearer", scope: "" });
+    }
+    if (url === "https://api.github.com/user") return Response.json({ login, id: 1 });
+    return new Response("unexpected", { status: 500 });
+  };
+  return { fetchFn, requests };
+}
+
+function cookieHeader(res: Response) {
+  return res.headers
+    .getSetCookie()
+    .map((cookie) => cookie.split(";")[0])
+    .join("; ");
+}
+
+async function startLogin(app: ReturnType<typeof createApp>) {
+  const res = await app.request("/api/auth/login");
+  const location = new URL(res.headers.get("location") ?? "");
+  return {
+    res,
+    location,
+    state: location.searchParams.get("state") ?? "",
+    cookie: cookieHeader(res),
+  };
+}
+
+async function signIn(githubLogin: string) {
+  const github = fakeGithub(githubLogin);
+  const app = createApp({ auth, fetch: github.fetchFn });
+  const login = await startLogin(app);
+  const res = await app.request(`/api/auth/callback?code=test-code&state=${login.state}`, {
+    headers: { cookie: login.cookie },
+  });
+  return { app, res, github };
+}
+
+describe("GitHub login", () => {
+  it("redirects to GitHub with the client id and a state", async () => {
+    const { res, location, state, cookie } = await startLogin(createApp({ auth }));
+    expect(res.status).toBe(302);
+    expect(location.origin + location.pathname).toBe("https://github.com/login/oauth/authorize");
+    expect(location.searchParams.get("client_id")).toBe("test-client-id");
+    expect(state.length).toBeGreaterThanOrEqual(32);
+    expect(cookie).toMatch(/^oauth_state=/);
+  });
+
+  it("gives the allowed account a session, ignoring case", async () => {
+    const { app, res, github } = await signIn("octocat");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("/");
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("session="))).toBe(true);
+
+    const [token, user] = github.requests;
+    expect(JSON.parse(String(token?.init.body))).toEqual({
+      client_id: "test-client-id",
+      client_secret: "test-client-secret",
+      code: "test-code",
+    });
+    expect(new Headers(user?.init.headers).get("authorization")).toBe("Bearer gho_test");
+
+    const me = await app.request("/api/auth/me", { headers: { cookie: cookieHeader(res) } });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toEqual({ login: "octocat" });
+  });
+
+  it("refuses any other account and sets no session", async () => {
+    const { res } = await signIn("mallory");
+    expect(res.status).toBe(403);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("session="))).toBe(false);
+  });
+
+  it("refuses a callback whose state does not match", async () => {
+    const github = fakeGithub("octocat");
+    const app = createApp({ auth, fetch: github.fetchFn });
+    const { cookie } = await startLogin(app);
+    const res = await app.request("/api/auth/callback?code=test-code&state=forged", {
+      headers: { cookie },
+    });
+    expect(res.status).toBe(400);
+    expect(github.requests).toHaveLength(0);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("session="))).toBe(false);
+  });
+
+  it("refuses a callback without the state cookie", async () => {
+    const github = fakeGithub("octocat");
+    const app = createApp({ auth, fetch: github.fetchFn });
+    const { state } = await startLogin(app);
+    const res = await app.request(`/api/auth/callback?code=test-code&state=${state}`);
+    expect(res.status).toBe(400);
+    expect(github.requests).toHaveLength(0);
+  });
+
+  it("fails cleanly when GitHub rejects the code", async () => {
+    const fetchFn: FetchFn = async () => Response.json({ error: "bad_verification_code" });
+    const app = createApp({ auth, fetch: fetchFn });
+    const { state, cookie } = await startLogin(app);
+    const res = await app.request(`/api/auth/callback?code=used&state=${state}`, {
+      headers: { cookie },
+    });
+    expect(res.status).toBe(502);
+  });
+
+  it("reports 401 from /me when signed out", async () => {
+    const res = await createApp({ auth }).request("/api/auth/me");
+    expect(res.status).toBe(401);
+  });
+
+  it("refuses a session once the allowed account changes", async () => {
+    const { res } = await signIn("octocat");
+    const app = createApp({ auth: { ...auth, allowedGithubLogin: "someone-else" } });
+    const me = await app.request("/api/auth/me", { headers: { cookie: cookieHeader(res) } });
+    expect(me.status).toBe(401);
+  });
+
+  it("clears the session on logout", async () => {
+    const res = await createApp({ auth }).request("/api/auth/logout", {
+      method: "POST",
+      headers: { "sec-fetch-site": "same-origin" },
+    });
+    expect(res.status).toBe(204);
+    expect(res.headers.get("set-cookie")).toMatch(/^session=;.*Max-Age=0/);
+  });
+
+  it("refuses a logout posted by another site", async () => {
+    const res = await createApp({ auth }).request("/api/auth/logout", {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        "sec-fetch-site": "cross-site",
+        origin: "https://evil.example",
+      },
+    });
+    expect(res.status).toBe(403);
+    expect(res.headers.get("set-cookie")).toBeNull();
+  });
+});
