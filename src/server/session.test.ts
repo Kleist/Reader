@@ -13,14 +13,14 @@ const options: SessionOptions = { secret: "s".repeat(32), secure: true };
 function testApp() {
   const app = new Hono();
   app.post("/start", async (c) => {
-    await startSession(c, "octocat", options);
+    await startSession(c, { id: 583231, login: "octocat" }, options);
     return c.body(null, 204);
   });
   app.post("/end", (c) => {
     endSession(c, options);
     return c.body(null, 204);
   });
-  app.get("/who", async (c) => c.json({ login: (await readSession(c, options.secret)) ?? null }));
+  app.get("/who", async (c) => c.json((await readSession(c, options.secret)) ?? null));
   return app;
 }
 
@@ -32,7 +32,7 @@ async function sessionCookie(app: Hono) {
 
 async function who(app: Hono, cookie: string) {
   const res = await app.request("/who", { headers: { cookie } });
-  return ((await res.json()) as { login: string | null }).login;
+  return ((await res.json()) as { login: string } | null)?.login ?? null;
 }
 
 afterEach(() => {
@@ -49,10 +49,11 @@ describe("session cookie", () => {
     expect(setCookie).toContain(`Max-Age=${SESSION_MAX_AGE_SECONDS}`);
   });
 
-  it("reads back the login", async () => {
+  it("reads back the user id and login", async () => {
     const app = testApp();
     const { cookie } = await sessionCookie(app);
-    expect(await who(app, cookie)).toBe("octocat");
+    const res = await app.request("/who", { headers: { cookie } });
+    expect(await res.json()).toEqual({ id: 583231, login: "octocat" });
   });
 
   it("refuses a tampered cookie", async () => {
@@ -92,7 +93,7 @@ async function readSessionWithSecret(cookie: string, secret: string) {
   const app = new Hono();
   let login: string | undefined;
   app.get("/", async (c) => {
-    login = await readSession(c, secret);
+    login = (await readSession(c, secret))?.login;
     return c.body(null, 204);
   });
   await app.request("/", { headers: { cookie } });

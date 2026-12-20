@@ -4,7 +4,7 @@ import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import type { AuthConfig } from "./env.ts";
-import { endSession, readSession, startSession } from "./session.ts";
+import { endSession, readSession, type SessionUser, startSession } from "./session.ts";
 
 /** The subset of fetch used to talk to GitHub; injectable so tests need no network. */
 export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
@@ -14,13 +14,14 @@ const STATE_MAX_AGE_SECONDS = 10 * 60;
 
 const callbackQuerySchema = z.object({ code: z.string().min(1), state: z.string().min(1) });
 const tokenResponseSchema = z.object({ access_token: z.string().min(1) });
-const userResponseSchema = z.object({ login: z.string().min(1) });
+const userResponseSchema = z.object({ id: z.number().int().positive(), login: z.string().min(1) });
 
-export function isAllowedLogin(config: AuthConfig, login: string) {
-  return login.toLowerCase() === config.allowedGithubLogin.toLowerCase();
+/** Compares GitHub's numeric user id, which survives renames; logins can be re-registered. */
+export function isAllowedUser(config: AuthConfig, user: SessionUser) {
+  return user.id === config.allowedGithubUserId;
 }
 
-async function fetchGithubLogin(config: AuthConfig, fetchFn: FetchFn, code: string) {
+async function fetchGithubUser(config: AuthConfig, fetchFn: FetchFn, code: string) {
   try {
     const tokenRes = await fetchFn("https://github.com/login/oauth/access_token", {
       method: "POST",
@@ -44,7 +45,7 @@ async function fetchGithubLogin(config: AuthConfig, fetchFn: FetchFn, code: stri
     });
     const user = userResponseSchema.safeParse(await userRes.json());
     if (!userRes.ok || !user.success) return undefined;
-    return user.data.login;
+    return { id: user.data.id, login: user.data.login };
   } catch {
     return undefined;
   }
@@ -56,11 +57,11 @@ export type SignedInEnv = { Variables: { login: string } };
 /** Lets a request through only with a valid session of the allowed account; 401 otherwise. */
 export function requireSession(config: AuthConfig) {
   return createMiddleware<SignedInEnv>(async (c, next) => {
-    const login = await readSession(c, config.sessionSecret);
-    if (login === undefined || !isAllowedLogin(config, login)) {
+    const user = await readSession(c, config.sessionSecret);
+    if (user === undefined || !isAllowedUser(config, user)) {
       return c.json({ error: "Not signed in" }, 401);
     }
-    c.set("login", login);
+    c.set("login", user.login);
     await next();
   });
 }
@@ -99,11 +100,11 @@ export function authRoutes(config: AuthConfig, fetchFn: FetchFn) {
       return c.text("Sign-in failed: the request did not match. Try again.", 400);
     }
 
-    const login = await fetchGithubLogin(config, fetchFn, query.data.code);
-    if (login === undefined) return c.text("Sign-in failed: GitHub did not confirm the user.", 502);
-    if (!isAllowedLogin(config, login)) return c.text("This GitHub account is not allowed.", 403);
+    const user = await fetchGithubUser(config, fetchFn, query.data.code);
+    if (user === undefined) return c.text("Sign-in failed: GitHub did not confirm the user.", 502);
+    if (!isAllowedUser(config, user)) return c.text("This GitHub account is not allowed.", 403);
 
-    await startSession(c, login, sessionOptions);
+    await startSession(c, user, sessionOptions);
     return c.redirect("/");
   });
 

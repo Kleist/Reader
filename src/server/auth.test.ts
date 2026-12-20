@@ -4,23 +4,25 @@ import { createApp } from "./app.ts";
 import { type FetchFn, requireSession, type SignedInEnv } from "./auth.ts";
 import type { AuthConfig } from "./env.ts";
 
+const OWNER_ID = 583231;
+
 const auth: AuthConfig = {
   githubClientId: "test-client-id",
   githubClientSecret: "test-client-secret",
   sessionSecret: "s".repeat(32),
-  allowedGithubLogin: "OctoCat",
+  allowedGithubUserId: OWNER_ID,
   secureCookies: true,
 };
 
-/** Fakes GitHub's token and user endpoints; the user is `login`. */
-function fakeGithub(login: string) {
+/** Fakes GitHub's token and user endpoints; the user is `login` with numeric `id`. */
+function fakeGithub(login: string, id = OWNER_ID) {
   const requests: { url: string; init: RequestInit }[] = [];
   const fetchFn: FetchFn = async (url, init) => {
     requests.push({ url, init });
     if (url === "https://github.com/login/oauth/access_token") {
       return Response.json({ access_token: "gho_test", token_type: "bearer", scope: "" });
     }
-    if (url === "https://api.github.com/user") return Response.json({ login, id: 1 });
+    if (url === "https://api.github.com/user") return Response.json({ login, id });
     return new Response("unexpected", { status: 500 });
   };
   return { fetchFn, requests };
@@ -44,8 +46,8 @@ async function startLogin(app: ReturnType<typeof createApp>) {
   };
 }
 
-async function signIn(githubLogin: string) {
-  const github = fakeGithub(githubLogin);
+async function signIn(githubLogin: string, githubId = OWNER_ID) {
+  const github = fakeGithub(githubLogin, githubId);
   const app = createApp({ auth, fetch: github.fetchFn });
   const login = await startLogin(app);
   const res = await app.request(`/api/auth/callback?code=test-code&state=${login.state}`, {
@@ -64,7 +66,7 @@ describe("GitHub login", () => {
     expect(cookie).toMatch(/^oauth_state=/);
   });
 
-  it("gives the allowed account a session, ignoring case", async () => {
+  it("gives the allowed account a session", async () => {
     const { app, res, github } = await signIn("octocat");
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe("/");
@@ -84,9 +86,22 @@ describe("GitHub login", () => {
   });
 
   it("refuses any other account and sets no session", async () => {
-    const { res } = await signIn("mallory");
+    const { res } = await signIn("mallory", 999);
     expect(res.status).toBe(403);
     expect(res.headers.getSetCookie().some((c) => c.startsWith("session="))).toBe(false);
+  });
+
+  it("refuses someone who registered the owner's old login after a rename", async () => {
+    const { res } = await signIn("octocat", 999);
+    expect(res.status).toBe(403);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("session="))).toBe(false);
+  });
+
+  it("still lets the owner in after renaming their account", async () => {
+    const { app, res } = await signIn("octocat-renamed");
+    expect(res.status).toBe(302);
+    const me = await app.request("/api/auth/me", { headers: { cookie: cookieHeader(res) } });
+    expect(await me.json()).toEqual({ login: "octocat-renamed" });
   });
 
   it("refuses a callback whose state does not match", async () => {
@@ -127,7 +142,7 @@ describe("GitHub login", () => {
 
   it("refuses a session once the allowed account changes", async () => {
     const { res } = await signIn("octocat");
-    const app = createApp({ auth: { ...auth, allowedGithubLogin: "someone-else" } });
+    const app = createApp({ auth: { ...auth, allowedGithubUserId: OWNER_ID + 1 } });
     const me = await app.request("/api/auth/me", { headers: { cookie: cookieHeader(res) } });
     expect(me.status).toBe(401);
   });

@@ -16,7 +16,7 @@ export default defineConfig({
       GITHUB_CLIENT_ID: "e2e-client-id",
       GITHUB_CLIENT_SECRET: "e2e-client-secret",
       SESSION_SECRET: "e2e-session-secret-at-least-32-characters",
-      ALLOWED_GITHUB_LOGIN: "e2e-user",
+      ALLOWED_GITHUB_USER_ID: "1",
     },
   },
 });

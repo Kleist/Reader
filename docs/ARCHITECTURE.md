@@ -59,7 +59,9 @@ The code is public; the owner's data is not.
 - Secrets exist only as Fly and GitHub secrets.
 - Tests and previews use synthetic data, never a copy of production.
 - Single user: login with GitHub (OAuth web flow), allowlisted to the
-  owner's account by `ALLOWED_GITHUB_LOGIN`. The session is a signed,
+  owner's numeric GitHub user id, `ALLOWED_GITHUB_USER_ID`. The id, unlike
+  the login, survives a rename and can't be re-registered by someone else.
+  The session is a signed,
   HttpOnly cookie that expires after 30 days; there is no sessions table.
 - Every `/api/*` route needs a session, except `/api/health` and the login
   flow under `/api/auth/*`. The guard is in `src/server/app.ts`, so a new

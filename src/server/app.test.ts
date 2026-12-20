@@ -6,7 +6,7 @@ const auth: AuthConfig = {
   githubClientId: "test-client-id",
   githubClientSecret: "test-client-secret",
   sessionSecret: "s".repeat(32),
-  allowedGithubLogin: "octocat",
+  allowedGithubUserId: 583231,
   secureCookies: true,
 };
 

@@ -11,14 +11,19 @@ const authEnvSchema = z.object({
   GITHUB_CLIENT_SECRET: z.string().min(1),
   // Signs the session cookie; anyone who knows it can sign in.
   SESSION_SECRET: z.string().min(32, "SESSION_SECRET must be at least 32 characters"),
-  ALLOWED_GITHUB_LOGIN: z.string().min(1),
+  // GitHub's numeric user id, not the login: a login can be renamed and then re-registered
+  // by someone else, the id never changes. Find yours with: gh api user --jq .id
+  ALLOWED_GITHUB_USER_ID: z
+    .string()
+    .regex(/^[1-9]\d*$/, "ALLOWED_GITHUB_USER_ID must be a numeric GitHub user id")
+    .transform(Number),
 });
 
 export type AuthConfig = {
   githubClientId: string;
   githubClientSecret: string;
   sessionSecret: string;
-  allowedGithubLogin: string;
+  allowedGithubUserId: number;
   /** Mark cookies Secure; on in production, off for plain-HTTP local development. */
   secureCookies: boolean;
 };
@@ -35,7 +40,7 @@ export function loadAuthConfig(env: Record<string, string | undefined> = process
     githubClientId: result.data.GITHUB_CLIENT_ID,
     githubClientSecret: result.data.GITHUB_CLIENT_SECRET,
     sessionSecret: result.data.SESSION_SECRET,
-    allowedGithubLogin: result.data.ALLOWED_GITHUB_LOGIN,
+    allowedGithubUserId: result.data.ALLOWED_GITHUB_USER_ID,
     secureCookies: env.NODE_ENV === "production",
   };
 }
