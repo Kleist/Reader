@@ -1,4 +1,11 @@
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Gesture } from "../shared/feedback.ts";
 import type { ArticleCard } from "../shared/reader.ts";
 import { ArticleView } from "./ArticleView.tsx";
@@ -99,7 +106,8 @@ export function QueueCard({ article, next, onRate }: Props) {
   // A card that leaves the screen mid-fling (e.g. on sign-out) must not rate afterwards.
   useEffect(() => () => window.clearTimeout(flingTimer.current), []);
 
-  useEffect(() => {
+  // A layout effect, so keys work as soon as the article is on screen, not one frame later.
+  useLayoutEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || isEditable(e.target)) return;
       const shortcut = shortcutFor(e);
