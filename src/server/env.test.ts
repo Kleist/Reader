@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadAuthConfig } from "./env.ts";
+import { fetchIntervalMinutes, loadAuthConfig } from "./env.ts";
 
 const validEnv = {
   GITHUB_CLIENT_ID: "test-client-id",
@@ -37,5 +37,21 @@ describe("loadAuthConfig", () => {
 
   it("refuses a short session secret", () => {
     expect(() => loadAuthConfig({ ...validEnv, SESSION_SECRET: "short" })).toThrow(/at least 32/);
+  });
+});
+
+describe("fetchIntervalMinutes", () => {
+  it("defaults to 20 minutes", () => {
+    expect(fetchIntervalMinutes({})).toBe(20);
+  });
+
+  it("reads FETCH_INTERVAL_MINUTES", () => {
+    expect(fetchIntervalMinutes({ FETCH_INTERVAL_MINUTES: "5" })).toBe(5);
+  });
+
+  it.each(["", "0", "1.5", "soon", "1441"])("refuses %j", (value) => {
+    expect(() => fetchIntervalMinutes({ FETCH_INTERVAL_MINUTES: value })).toThrow(
+      /FETCH_INTERVAL_MINUTES/,
+    );
   });
 });
