@@ -68,6 +68,7 @@ review on its own and safe to revert on its own.
 ## Layout
 
 - `src/server/`: Hono API (Node). `app.ts` builds the app, `main.ts` starts it.
+- `src/server/fetchers/`: reading sources (feeds, Hacker News) into `articles`.
 - `src/web/`: React PWA (Vite, Tailwind).
 - `src/shared/`: code used by both; no Node or DOM APIs.
 - `src/db/`: Drizzle schema, client and migration runner.
