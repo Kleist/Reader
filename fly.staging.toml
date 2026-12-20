@@ -1,0 +1,35 @@
+# Fly app for PR previews: one shared staging app, deployed by
+# .github/workflows/preview.yml. Same image and port as fly.toml; differences
+# are commented. Keep the rest in step with fly.toml.
+app = "kleist-reader-staging"
+primary_region = "fra"
+
+[deploy]
+  # Runs the PR's migrations against the staging Neon branch, never production.
+  release_command = "node dist/server/db/migrate.js"
+
+# Secrets, set once with fly secrets set (docs/SETUP.md, section 7): DATABASE_URL
+# (the Neon staging branch), GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET (a
+# separate OAuth app for this host), SESSION_SECRET, ALLOWED_GITHUB_USER_ID.
+[env]
+  PORT = "3000"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  # Unlike production, stop when idle: a preview only needs to run while it is
+  # being looked at. Sources are fetched only while the machine runs.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    grace_period = "10s"
+    interval = "30s"
+    timeout = "5s"
+    method = "GET"
+    path = "/api/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
