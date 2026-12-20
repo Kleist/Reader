@@ -5,6 +5,7 @@ import { httpUrl } from "./url.ts";
 
 type FeedItem = {
   id: string | undefined;
+  inReplyTo?: string | undefined;
   title: string | undefined;
   url: string | undefined;
   author: string | undefined;
@@ -71,6 +72,7 @@ export function parseFeed(xml: string): FetchedArticle[] {
     if (!externalId) return [];
     return {
       externalId,
+      inReplyTo: item.inReplyTo?.trim() || null,
       title: item.title?.trim() || "(untitled)",
       url: httpUrl(item.url),
       author: item.author?.trim() || null,
@@ -105,6 +107,7 @@ function feedItems(xml: string): FeedItem[] {
     case "atom":
       return (parsed.feed.entries ?? []).map((entry) => ({
         id: entry.id,
+        inReplyTo: entry.thr?.inReplyTos?.[0]?.ref?.trim() || undefined,
         title: entry.title?.value,
         url: (
           entry.links?.find((link) => (link.rel ?? "alternate") === "alternate") ?? entry.links?.[0]

@@ -5,6 +5,8 @@ import { articles } from "../../db/schema.ts";
 export type FetchedArticle = {
   /** Stable id within the source: feed GUID or Atom id, else the link; HN item id. */
   externalId: string;
+  /** Parent message id (e.g. Atom thr:in-reply-to ref), when the source provides one. */
+  inReplyTo?: string | null;
   title: string;
   url: string | null;
   author: string | null;
@@ -25,7 +27,9 @@ export async function storeArticles(
   if (fetched.length === 0) return 0;
   const inserted = await db
     .insert(articles)
-    .values(fetched.map((article) => ({ ...article, sourceId })))
+    .values(
+      fetched.map((article) => ({ ...article, inReplyTo: article.inReplyTo ?? null, sourceId })),
+    )
     .onConflictDoNothing({ target: [articles.sourceId, articles.externalId] })
     .returning({ id: articles.id });
   return inserted.length;
