@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { currentPreview } from "./preview.ts";
+import { currentCommit, currentPreview } from "./preview.ts";
 
 /** Compact banner shown on PR preview deployments so the owner knows which PR is running. */
 export function PreviewBanner() {
@@ -20,5 +20,21 @@ export function PreviewBanner() {
     >
       {label}
     </div>
+  );
+}
+
+/** Muted short-SHA link to the deployed commit on GitHub. */
+export function VersionLink() {
+  if (!currentCommit) return null;
+
+  return (
+    <a
+      href={currentCommit.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="font-mono text-xs text-gray-500 hover:text-gray-300"
+    >
+      {currentCommit.shortSha}
+    </a>
   );
 }

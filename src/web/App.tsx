@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
-import { PreviewBanner } from "./PreviewBanner.tsx";
+import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
 import { ReadingView } from "./ReadingView.tsx";
 
 const meSchema = z.object({ login: z.string() });
@@ -76,6 +76,9 @@ export function App() {
           </a>
         )}
         {auth.state === "error" && <p className="mt-2 text-red-400">Could not reach the server.</p>}
+        <div className="mt-6">
+          <VersionLink />
+        </div>
       </main>
     </div>
   );
