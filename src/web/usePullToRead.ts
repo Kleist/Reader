@@ -99,6 +99,8 @@ export function usePullToRead(
         el && e.touches.length === 1 && point && isScrolledToEnd(el) && settled
           ? { x: point.clientX, y: point.clientY, at: now }
           : null;
+      // A touch pull takes over from a wheel or key pull, whose reset must not cut it short.
+      if (touch) window.clearTimeout(resetTimer.current);
     }
     function onTouchMove(e: TouchEvent) {
       const point = e.touches[0];
