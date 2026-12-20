@@ -1,4 +1,11 @@
-import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { Gesture } from "../shared/feedback.ts";
 import type { ArticleCard } from "../shared/reader.ts";
 import { ArticleView } from "./ArticleView.tsx";
@@ -14,7 +21,8 @@ import {
   type SwipeGesture,
   swipeThreshold,
 } from "./gestures.ts";
-import { shortcutFor } from "./shortcuts.ts";
+import { Kbd } from "./Kbd.tsx";
+import { ariaKeysFor, isForOtherUse, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   article: ArticleCard;
@@ -46,19 +54,6 @@ function startsInSidewaysScroller(target: EventTarget, card: HTMLElement): boole
     }
   }
   return false;
-}
-
-function Kbd({ children }: { children: string }) {
-  return (
-    <kbd className="rounded border border-gray-700 px-1 font-sans text-gray-400">{children}</kbd>
-  );
-}
-
-function isEditable(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-  );
 }
 
 function prefersReducedMotion(): boolean {
@@ -99,11 +94,12 @@ export function QueueCard({ article, next, onRate }: Props) {
   // A card that leaves the screen mid-fling (e.g. on sign-out) must not rate afterwards.
   useEffect(() => () => window.clearTimeout(flingTimer.current), []);
 
-  useEffect(() => {
+  // A layout effect, so keys work as soon as the article is on screen, not one frame later.
+  useLayoutEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
-      if (e.defaultPrevented || isEditable(e.target)) return;
+      if (e.defaultPrevented || isForOtherUse(e.target)) return;
       const shortcut = shortcutFor(e);
-      if (!shortcut) return;
+      if (!shortcut || shortcut.kind === "help") return;
       e.preventDefault();
       if (shortcut.kind === "rate") {
         fling(shortcut.gesture);
@@ -240,7 +236,7 @@ export function QueueCard({ article, next, onRate }: Props) {
         <div className="flex justify-center gap-4">
           <button
             type="button"
-            aria-keyshortcuts="ArrowLeft h"
+            aria-keyshortcuts={ariaKeysFor("swipeLeft")}
             onClick={() => fling("swipeLeft")}
             className="flex-1 rounded-full border border-gray-700 px-5 py-2 font-medium text-gray-200 hover:bg-gray-800 md:flex-none"
           >
@@ -248,7 +244,7 @@ export function QueueCard({ article, next, onRate }: Props) {
           </button>
           <button
             type="button"
-            aria-keyshortcuts="ArrowRight l"
+            aria-keyshortcuts={ariaKeysFor("swipeRight")}
             onClick={() => fling("swipeRight")}
             className="flex-1 rounded-full bg-sky-600 px-5 py-2 font-medium text-white hover:bg-sky-500 md:flex-none"
           >
@@ -259,8 +255,7 @@ export function QueueCard({ article, next, onRate }: Props) {
           data-testid="shortcut-hint"
           className="mt-2 hidden text-center text-xs text-gray-500 pointer-fine:block"
         >
-          <Kbd>←</Kbd> <Kbd>h</Kbd> don't like · <Kbd>→</Kbd> <Kbd>l</Kbd> like · <Kbd>j</Kbd>{" "}
-          <Kbd>k</Kbd> <Kbd>space</Kbd> scroll
+          Press <Kbd>?</Kbd> for keyboard shortcuts
         </p>
       </footer>
     </>
