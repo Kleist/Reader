@@ -27,13 +27,16 @@ import { Kbd } from "./Kbd.tsx";
 import { ariaKeysFor, isForOtherUse, shortcutFor } from "./shortcuts.ts";
 import { usePullToRead } from "./usePullToRead.ts";
 
+/** A swipe still animating off screen. */
+export type Flying = { title: string; cancel: () => void };
+
 type Props = {
   article: ArticleCard;
   /** Shown underneath, so a swipe reveals what comes next. */
   next: ArticleCard | undefined;
   onRate: (gesture: Gesture) => void;
-  /** Set while a swipe animates off screen: calling it rates the article at once. */
-  flying: RefObject<(() => void) | null>;
+  /** Set while a swipe animates off screen, so undo can call it back. */
+  flying: RefObject<Flying | null>;
   /** Whether keyboard shortcuts are active (false while another view is shown). */
   active?: boolean;
 };
@@ -100,15 +103,24 @@ export function QueueCard({ article, next, onRate, flying, active = true }: Prop
       setWidth(cardWidth);
       setSettling(true);
       setDx(flingOffset(gesture, cardWidth));
-      const land = () => {
-        window.clearTimeout(flingTimer.current);
-        if (flying.current === land) flying.current = null;
-        onRate(gesture);
+      const swipe: Flying = {
+        title: article.title,
+        // Undo before the card has left: bring it back as it was, with nothing sent.
+        cancel: () => {
+          window.clearTimeout(flingTimer.current);
+          flying.current = null;
+          leaving.current = false;
+          setSettling(true);
+          setDx(0);
+        },
       };
-      flying.current = land;
-      flingTimer.current = window.setTimeout(land, FLING_MS);
+      flying.current = swipe;
+      flingTimer.current = window.setTimeout(() => {
+        if (flying.current === swipe) flying.current = null;
+        onRate(gesture);
+      }, FLING_MS);
     },
-    [onRate, reducedMotion, flying],
+    [onRate, reducedMotion, flying, article.title],
   );
 
   const readToEnd = useCallback(() => {

@@ -51,15 +51,23 @@ test("u steps back through several ratings, newest first", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText(`Disliked: ${first.title}`);
 });
 
-test("undo during a swipe's animation undoes that swipe", async ({ page }) => {
+test("undo during a swipe's animation calls the card back unsent", async ({ page }) => {
+  const posts: string[] = [];
+  page.on("request", (r) => r.method() === "POST" && posts.push(new URL(r.url()).pathname));
   await page.goto("/");
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await page.keyboard.press("l");
   await page.keyboard.press("u");
   await expect(page.getByRole("status")).toHaveText(`Undone: ${first.title}`);
   await page.waitForTimeout(500);
-  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  // Back on screen, not just in the DOM, and still rateable.
+  await expect(page.getByRole("heading", heading(first.title))).toBeInViewport();
+  await expect(page.getByRole("article")).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
   await expect(page.getByText(`${total} left`)).toBeVisible();
+  expect(posts).toEqual([]);
+  await page.keyboard.press("h");
+  await expect(page.getByRole("heading", heading(second.title))).toBeInViewport();
+  await expect(page.getByRole("status")).toHaveText(`Disliked: ${first.title}`);
 });
 
 test("a rating given right after an undo reaches the server after it", async ({ page }) => {

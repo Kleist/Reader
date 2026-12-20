@@ -10,7 +10,7 @@ import {
 import { type Feedback, feedbackFor, type Gesture } from "../shared/feedback.ts";
 import { type ArticleCard, type ReaderClient, SignedOutError } from "../shared/reader.ts";
 import { VersionLink } from "./PreviewBanner.tsx";
-import { QueueCard } from "./QueueCard.tsx";
+import { type Flying, QueueCard } from "./QueueCard.tsx";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { isForOtherUse, shortcutFor } from "./shortcuts.ts";
 
@@ -68,8 +68,8 @@ export function ReadingView({
   // never overtake the rating it cancels, nor a rating given after it.
   const localOutbox = useRef<Promise<void>>(Promise.resolve());
   const outbox = sharedOutbox ?? localOutbox;
-  // A swipe still animating off screen, which undo finishes first.
-  const flying = useRef<(() => void) | null>(null);
+  // A swipe still animating off screen, which undo calls back.
+  const flying = useRef<Flying | null>(null);
   const [canUndo, setCanUndo] = useState(false);
 
   const refill = useCallback(() => {
@@ -132,8 +132,12 @@ export function ReadingView({
 
   /** Takes back the latest rating of this visit; repeat to go further back. */
   const undo = useCallback(() => {
-    // A swipe still on its way out is the latest rating: finish it, then undo it.
-    flying.current?.();
+    // A swipe still on its way out has not been sent yet: just call the card back.
+    if (flying.current) {
+      setAnnouncement(`Undone: ${flying.current.title}`);
+      flying.current.cancel();
+      return;
+    }
     const rating = history.current.pop();
     setCanUndo(history.current.length > 0);
     if (!rating) return;
