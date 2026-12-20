@@ -34,7 +34,11 @@ Most sources are RSS or Atom, handled by one generic feed fetcher:
 - Blogs: their feeds.
 - LKML and other kernel lists: targeted `lore.kernel.org` Atom feeds (a
   subsystem list or a search query), not the full firehose of over 1,000
-  messages a day.
+  messages a day. `pnpm source:add lore <title> <list> <query>` builds the
+  search feed URL from a list name and a public-inbox query (`s:` subject,
+  `dfn:` file touched by a patch, `f:` sender, `AND`/`OR`/`NOT`); the source
+  is then an ordinary feed. Which lists and queries the owner follows is
+  private, like every other subscription, and lives only in the database.
 
 Hacker News has its own fetcher (official API): the top 30 stories, keyed by
 item id.
