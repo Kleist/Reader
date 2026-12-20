@@ -64,8 +64,29 @@ API, so subscriptions never pass through an endpoint before login exists.
 2. Each article gets an embedding from a paid API, using a model that handles
    both Danish and English. Stored in Postgres with `pgvector`.
 3. A small model (logistic regression) is trained on the swipes, with the
-   embedding plus simple features (source, author, keywords) as input. The
-   queue is ordered by its score.
+   embedding plus a learned offset per source as input. The queue is ordered
+   by its score.
+
+The model (`src/server/ranking/`) is retrained from scratch at the end of a
+scheduled run when it is out of date (new swipes, rated articles that got
+their embedding since, or a new embedding model), once at least 5 likes and
+5 dislikes have embeddings. Each article counts once, labelled by its latest
+gesture, and only the 2,000 most recent ratings are used. Likes and dislikes
+are weighted to count equally, however lopsided the swipes. Training takes
+about 1.3 s for 2,000 examples and yields to the event loop between epochs,
+so the server keeps answering. Models are stored in `preference_models`
+with the embedding model they were trained on; the newest row is used,
+older rows are kept to compare or roll back.
+
+`GET /api/queue` orders unrated articles by score minus an age penalty, both
+in log-odds. The score is clamped to ±4 (`SCORE_LIMIT`), then
+`RECENCY_WEIGHT` × ln(1 + age in days) is subtracted: a day costs 0.7, a
+month 3.4, so even a strong like goes stale within about two months. The
+score is computed in Postgres: pgvector's inner product of the embedding and
+the weights, plus bias and source offset. Before the first model, and for
+articles not embedded yet or embedded by another embedding model, the score
+is 0, so the queue is newest first. A new swipe affects the order after the
+next scheduled run, at most `FETCH_INTERVAL_MINUTES` later.
 
 Embeddings come from Voyage AI's `voyage-4-lite` (multilingual, 1024
 dimensions, 200M free tokens, then $0.02 per million), called with `fetch`
