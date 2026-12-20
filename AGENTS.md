@@ -31,13 +31,15 @@ review on its own and safe to revert on its own.
 
 ## Commands
 
-- `pnpm check`: Biome lint and format check. Must pass.
+- `pnpm check`: Biome lint and format check, plus typecheck. Must pass.
+- `pnpm test`: Vitest unit and integration tests. Must pass.
 - `pnpm fix`: auto-fix formatting and lint.
 
 ## Definition of done
 
-1. `pnpm check` passes locally.
-2. Commits follow the rules above, and the PR says why in its description.
+1. `pnpm check` and `pnpm test` pass locally.
+2. New behaviour has a test that would fail without the change.
+3. Commits follow the rules above, and the PR says why in its description.
 
 ## Rules
 
@@ -48,7 +50,13 @@ review on its own and safe to revert on its own.
   add no endpoint that reads or writes sources, articles or feedback.
 - **Validate at boundaries.** Every request body, query string, env var and
   fetched payload is parsed with Zod (or `requireEnv`) before use.
+- **Gesture meaning lives in one place:** `src/shared/feedback.ts`.
+- **Imports** use explicit `.ts`/`.tsx` extensions; the build rewrites them.
 - **No new dependency** without saying in the PR why the standard library or an
   existing dependency is not enough.
 - No `any`, no non-null `!`, no disabled lint rules, no skipped tests to get green.
 - Keep it small: no abstractions for a second case that does not exist yet.
+
+## Layout
+
+- `src/shared/`: code used by server and web; no Node or DOM APIs.

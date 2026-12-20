@@ -7,10 +7,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "biome check .",
-    "fix": "biome check --write ."
+    "check": "biome check . && tsc --noEmit",
+    "fix": "biome check --write .",
+    "test": "vitest run"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11"
+    "@biomejs/biome": "^2.6.11",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
   }
 }
