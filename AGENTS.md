@@ -50,8 +50,9 @@ review on its own and safe to revert on its own.
 - **Privacy.** The repo is public; the owner's data is not. Never commit
   subscriptions, OPML files, articles, swipes, `.env` files, database dumps or
   real fixtures. Test data is synthetic. Secrets live in Fly and GitHub secrets.
-- **No personal data before auth.** Until the GitHub-login allowlist exists,
-  add no endpoint that reads or writes sources, articles or feedback.
+- **Private by default.** Every `/api/*` route is behind the session guard
+  (`requireSession` in `src/server/auth.ts`). Never add a route that reads or
+  writes sources, articles or feedback to its public exceptions.
 - **Validate at boundaries.** Every request body, query string, env var and
   fetched payload is parsed with Zod (or `requireEnv`) before use.
 - **Feedback is append-only.** `feedback_events` is training data: insert, never update or delete.

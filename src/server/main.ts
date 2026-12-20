@@ -1,8 +1,9 @@
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
+import { loadAuthConfig } from "./env.ts";
 
-const app = createApp();
+const app = createApp({ auth: loadAuthConfig() });
 if (process.env.NODE_ENV === "production") {
   app.use("/*", serveStatic({ root: "./dist/web" }));
   app.get("/*", serveStatic({ path: "./dist/web/index.html" }));
