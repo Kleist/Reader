@@ -5,6 +5,7 @@ import type { Executor } from "../db/client.ts";
 import { authRoutes, type FetchFn, requireSession, type SignedInEnv } from "./auth.ts";
 import type { AuthConfig } from "./env.ts";
 import { queueRoutes } from "./queue.ts";
+import { sourcesRoutes } from "./sources.ts";
 
 /** Without `db` the app still serves login and health, but not the reading queue. */
 export type AppConfig = { auth: AuthConfig; fetch?: FetchFn; db?: Executor };
@@ -18,7 +19,10 @@ export function createApp(config: AppConfig) {
   app.use("/api/*", except(["/api/health", "/api/auth/*"], requireSession(config.auth)));
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api/auth", authRoutes(config.auth, config.fetch ?? fetch));
-  if (config.db) app.route("/api", queueRoutes(config.db));
+  if (config.db) {
+    app.route("/api", queueRoutes(config.db));
+    app.route("/api", sourcesRoutes(config.db));
+  }
   // Registered after all API routes and before the production SPA fallback in main.ts,
   // so a mistyped API path is a 404 rather than index.html with status 200.
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));

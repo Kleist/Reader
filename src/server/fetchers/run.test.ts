@@ -107,6 +107,33 @@ describe.runIf(url)("fetchAllSources", () => {
     });
   });
 
+  it("does not write old validators back when a feed URL changes during the fetch", async () => {
+    await inRollback(db, async (tx) => {
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Blog", url: "https://blog.example.org/old-url" })
+        .returning();
+      if (!source) throw new Error("no source");
+      const fetchFn: Fetch = async () => {
+        await tx
+          .update(sources)
+          .set({ url: "https://blog.example.org/new-url", etag: null, lastModified: null })
+          .where(eq(sources.id, source.id));
+        return new Response(atom, { headers: { ETag: '"stale-etag"' } });
+      };
+
+      await fetchSource(tx, fetchFn, source);
+
+      const [stored] = await tx.select().from(sources).where(eq(sources.id, source.id));
+      expect(stored).toMatchObject({
+        url: "https://blog.example.org/new-url",
+        etag: null,
+        lastModified: null,
+        lastFetchedAt: null,
+      });
+    });
+  });
+
   it("does not re-fetch linked content for already-stored Hacker News stories", async () => {
     await inRollback(db, async (tx) => {
       const [source] = await tx
