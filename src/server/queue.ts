@@ -140,7 +140,9 @@ export async function recordFeedback(db: Executor, request: FeedbackRequest): Pr
     const [article] = await tx
       .select({ id: articles.id })
       .from(articles)
-      .where(eq(articles.id, request.articleId));
+      .where(eq(articles.id, request.articleId))
+      // Serializes with undoFeedback, which reads the latest event under the same lock.
+      .for("update");
     if (!article) return false;
     await tx
       .insert(feedbackEvents)

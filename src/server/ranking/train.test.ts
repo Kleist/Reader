@@ -8,7 +8,7 @@ import {
   preferenceModels,
   sources,
 } from "../../db/schema.ts";
-import { recordFeedback } from "../queue.ts";
+import { recordFeedback, undoFeedback } from "../queue.ts";
 import { latestModel, loadExamples, MIN_PER_CLASS, retrainIfStale } from "./train.ts";
 
 const url = process.env.DATABASE_URL;
@@ -132,6 +132,19 @@ describe.runIf(url)("training", () => {
       expect(await retrainIfStale(tx, MODEL, silent)).toBe(false);
       await embed(tx, late, 0);
       expect(await retrainIfStale(tx, MODEL, silent)).toBe(true);
+    });
+  });
+
+  it("ignores a late embedding on an article whose rating was undone", async () => {
+    await inRollback(db, async (tx) => {
+      await tx.delete(preferenceModels);
+      const undone = await addArticles(tx, 1, 0, false);
+      await rate(tx, undone, "swipeRight");
+      for (const articleId of undone) await undoFeedback(tx, { articleId });
+      await trainable(tx);
+      expect(await retrainIfStale(tx, MODEL, silent)).toBe(true);
+      await embed(tx, undone, 0);
+      expect(await retrainIfStale(tx, MODEL, silent)).toBe(false);
     });
   });
 

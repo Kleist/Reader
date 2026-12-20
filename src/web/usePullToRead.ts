@@ -60,7 +60,8 @@ export function usePullToRead(
   const nudge = useCallback(
     (px: number) => {
       const el = scrollRef.current;
-      if (el && isScrolledToEnd(el)) add(px);
+      // Rounded up, so three presses of a third each add up to a full pull.
+      if (el && isScrolledToEnd(el)) add(Math.ceil(px));
     },
     [scrollRef, add],
   );
@@ -98,6 +99,8 @@ export function usePullToRead(
         el && e.touches.length === 1 && point && isScrolledToEnd(el) && settled
           ? { x: point.clientX, y: point.clientY, at: now }
           : null;
+      // A touch pull takes over from a wheel or key pull, whose reset must not cut it short.
+      if (touch) window.clearTimeout(resetTimer.current);
     }
     function onTouchMove(e: TouchEvent) {
       const point = e.touches[0];
@@ -120,19 +123,25 @@ export function usePullToRead(
       else set(0);
     }
 
+    function onTouchCancel() {
+      // The system took the touch (notification shade, back gesture): never a read.
+      touch = null;
+      set(0);
+    }
+
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("touchend", onTouchEnd);
-    el.addEventListener("touchcancel", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchCancel);
     return () => {
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("touchend", onTouchEnd);
-      el.removeEventListener("touchcancel", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchCancel);
       window.clearTimeout(resetTimer.current);
     };
   }, [scrollRef, set, add]);

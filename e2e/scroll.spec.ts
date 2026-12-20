@@ -62,6 +62,19 @@ test("pulling past the end by finger or mouse wheel marks the article read", asy
   expect(await scroller(page).evaluate((el) => el.scrollTop)).toBe(0);
 });
 
+test("j three times past the end marks the article read", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  await scrollToEnd(page);
+  await expect(page.getByText("Pull up past the end to mark as read")).toBeInViewport();
+  await page.keyboard.press("j");
+  await page.keyboard.press("j");
+  await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
+  await page.keyboard.press("j");
+  await expect(page.getByRole("status")).toHaveText(`Read and liked: ${first.title}`);
+});
+
 test("space past the end of a short article marks it read", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
@@ -105,6 +118,11 @@ test("accidents past the end don't mark the article read", async ({ page, hasTou
     await touchPath(page, path);
     await unrated();
     await expect(page.getByRole("article")).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    // A full pull that the system takes away (notification shade, back gesture).
+    const pull = [{ x, y }];
+    for (let i = 1; i <= 16; i++) pull.push({ x, y: y - i * 16 });
+    await touchPath(page, pull, { holdMs: 150, cancel: true });
+    await unrated();
     return;
   }
 
