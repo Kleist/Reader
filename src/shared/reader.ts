@@ -28,6 +28,15 @@ export const feedbackRequestSchema = z.object({
 });
 export type FeedbackRequest = z.infer<typeof feedbackRequestSchema>;
 
+/** The session is gone (expired or signed out elsewhere): the owner must sign in again. */
+export class SignedOutError extends Error {
+  constructor() {
+    super("Not signed in");
+    this.name = "SignedOutError";
+  }
+}
+
+/** Both methods reject with SignedOutError when the session is gone. */
 export interface ReaderClient {
   /** Unrated articles, best first. */
   fetchQueue(): Promise<ArticleCard[]>;

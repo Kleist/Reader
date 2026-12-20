@@ -1,0 +1,64 @@
+import { describe, expect, it } from "vitest";
+import { type ArticleCard, SignedOutError } from "../shared/reader.ts";
+import { createHttpReaderClient } from "./httpReaderClient.ts";
+
+const article: ArticleCard = {
+  id: 7,
+  title: "Synthetic",
+  sourceTitle: "Example feed",
+  author: null,
+  url: "https://example.com/7",
+  publishedAt: "2026-12-01T10:00:00.000Z",
+  contentHtml: "<p>Text</p>",
+};
+
+function fakeFetch(response: Response) {
+  const calls: { url: string; init: RequestInit | undefined }[] = [];
+  const fetchFn = async (url: string, init?: RequestInit) => {
+    calls.push({ url, init });
+    return response;
+  };
+  return { fetchFn, calls };
+}
+
+describe("createHttpReaderClient", () => {
+  it("reads the queue from the API", async () => {
+    const { fetchFn, calls } = fakeFetch(Response.json({ articles: [article] }));
+    expect(await createHttpReaderClient(fetchFn).fetchQueue()).toEqual([article]);
+    expect(calls[0]?.url).toBe("/api/queue");
+  });
+
+  it("rejects a queue response of the wrong shape", async () => {
+    const { fetchFn } = fakeFetch(Response.json({ articles: [{ id: "7" }] }));
+    await expect(createHttpReaderClient(fetchFn).fetchQueue()).rejects.toThrow();
+  });
+
+  it("fails when the queue request fails", async () => {
+    const { fetchFn } = fakeFetch(Response.json({ error: "Oops" }, { status: 500 }));
+    await expect(createHttpReaderClient(fetchFn).fetchQueue()).rejects.toThrow("500");
+  });
+
+  it("reports a lost session as signed out", async () => {
+    const signedOut = () => Response.json({ error: "Not signed in" }, { status: 401 });
+    const client = createHttpReaderClient(async () => signedOut());
+    await expect(client.fetchQueue()).rejects.toBeInstanceOf(SignedOutError);
+    await expect(
+      client.sendFeedback({ articleId: 7, gesture: "swipeLeft" }),
+    ).rejects.toBeInstanceOf(SignedOutError);
+  });
+
+  it("posts feedback as JSON", async () => {
+    const { fetchFn, calls } = fakeFetch(new Response(null, { status: 204 }));
+    await createHttpReaderClient(fetchFn).sendFeedback({ articleId: 7, gesture: "swipeLeft" });
+    expect(calls[0]?.url).toBe("/api/feedback");
+    expect(calls[0]?.init?.method).toBe("POST");
+    expect(calls[0]?.init?.body).toBe(JSON.stringify({ articleId: 7, gesture: "swipeLeft" }));
+  });
+
+  it("fails when the server refuses feedback", async () => {
+    const { fetchFn } = fakeFetch(Response.json({ error: "Unknown article" }, { status: 404 }));
+    await expect(
+      createHttpReaderClient(fetchFn).sendFeedback({ articleId: 7, gesture: "swipeRight" }),
+    ).rejects.toThrow("404");
+  });
+});

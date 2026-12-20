@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { type Feedback, feedbackFor, type Gesture } from "../shared/feedback.ts";
-import type { ArticleCard, ReaderClient } from "../shared/reader.ts";
+import { type ArticleCard, type ReaderClient, SignedOutError } from "../shared/reader.ts";
 import { QueueCard } from "./QueueCard.tsx";
 
 type Props = {
@@ -8,6 +8,18 @@ type Props = {
   /** Account controls, shown in the header. */
   account: ReactNode;
 };
+
+/** Ask the server for more articles when this few are left, so the queue never runs dry. */
+const REFILL_AT = 3;
+
+type Problem = { message: string; signIn?: boolean };
+
+function problemFrom(cause: unknown, message: string): Problem {
+  console.error(cause);
+  return cause instanceof SignedOutError
+    ? { message: "You have been signed out.", signIn: true }
+    : { message };
+}
 
 function describe(feedback: Feedback): string {
   if (feedback.label === -1) return "Disliked";
@@ -17,23 +29,35 @@ function describe(feedback: Feedback): string {
 /** The triage view: one article at a time, every gesture sent as feedback. */
 export function ReadingView({ client, account }: Props) {
   const [queue, setQueue] = useState<ArticleCard[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const rated = useRef(new Set<number>());
+  const loading = useRef(false);
 
-  useEffect(() => {
-    let live = true;
+  const refill = useCallback(() => {
+    if (loading.current) return;
+    loading.current = true;
     client.fetchQueue().then(
-      (articles) => live && setQueue(articles),
+      (articles) => {
+        loading.current = false;
+        // Skip what is already shown, and what was rated while its feedback is still in flight.
+        setQueue((q) => {
+          const shown = new Set(q?.map((a) => a.id));
+          const fresh = articles.filter((a) => !shown.has(a.id) && !rated.current.has(a.id));
+          return [...(q ?? []), ...fresh];
+        });
+      },
       (cause: unknown) => {
-        console.error(cause);
-        if (live) setError("Could not load articles.");
+        loading.current = false;
+        setProblem(problemFrom(cause, "Could not load articles."));
       },
     );
-    return () => {
-      live = false;
-    };
   }, [client]);
+
+  const left = queue?.length;
+  useEffect(() => {
+    if (left === undefined || left === REFILL_AT || left === 0) refill();
+  }, [left, refill]);
 
   const rate = useCallback(
     (article: ArticleCard, gesture: Gesture) => {
@@ -43,8 +67,10 @@ export function ReadingView({ client, account }: Props) {
       setQueue((q) => q?.filter((a) => a.id !== article.id) ?? null);
       setAnnouncement(`${describe(feedbackFor(gesture))}: ${article.title}`);
       client.sendFeedback({ articleId: article.id, gesture }).catch((cause: unknown) => {
-        console.error(cause);
-        setError("Could not save your last rating.");
+        // Put the article back so the rating is not lost and can be given again.
+        rated.current.delete(article.id);
+        setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
+        setProblem(problemFrom(cause, `Could not save your rating of “${article.title}”.`));
       });
     },
     [client],
@@ -64,9 +90,15 @@ export function ReadingView({ client, account }: Props) {
       <p role="status" className="sr-only">
         {announcement}
       </p>
-      {error && (
+      {problem && (
         <p role="alert" className="bg-red-950 px-4 py-2 text-sm text-red-200">
-          {error}
+          {problem.message}{" "}
+          {problem.signIn && (
+            // A plain link, not fetch: the OAuth flow is a sequence of top-level redirects.
+            <a href="/api/auth/login" className="font-medium underline">
+              Sign in again
+            </a>
+          )}
         </p>
       )}
       {current ? (
@@ -79,7 +111,7 @@ export function ReadingView({ client, account }: Props) {
       ) : (
         <main className="relative flex-1 overflow-hidden">
           {queue === null ? (
-            !error && <p className="p-6 text-center text-gray-400">Loading…</p>
+            !problem && <p className="p-6 text-center text-gray-400">Loading…</p>
           ) : (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
               <h2 className="text-xl font-semibold">All caught up</h2>
