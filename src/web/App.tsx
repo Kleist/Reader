@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import { z } from "zod";
+import { createMemoryReaderClient } from "../shared/reader.ts";
+import { ReadingView } from "./ReadingView.tsx";
+import { syntheticArticles } from "./syntheticArticles.ts";
 
 const meSchema = z.object({ login: z.string() });
+
+// Synthetic articles until the API has authenticated endpoints for the queue.
+const { client } = createMemoryReaderClient(syntheticArticles);
 
 type Auth =
   | { state: "loading" }
@@ -38,6 +44,23 @@ export function App() {
     setAuth({ state: "signedIn", login, signOutFailed: true });
   }
 
+  if (auth.state === "signedIn") {
+    return (
+      <ReadingView
+        client={client}
+        account={
+          <button
+            type="button"
+            onClick={() => signOut(auth.login)}
+            className={`text-sm underline ${auth.signOutFailed ? "text-red-400" : "text-gray-500 hover:text-gray-300"}`}
+          >
+            {auth.signOutFailed ? "Sign-out failed. Try again." : `Sign out ${auth.login}`}
+          </button>
+        }
+      />
+    );
+  }
+
   return (
     <main className="mx-auto flex min-h-dvh max-w-2xl flex-col items-center justify-center p-6">
       <h1 className="text-2xl font-semibold">Reader</h1>
@@ -51,19 +74,6 @@ export function App() {
         </a>
       )}
       {auth.state === "error" && <p className="mt-2 text-red-400">Could not reach the server.</p>}
-      {auth.state === "signedIn" && (
-        <>
-          <p className="mt-2 text-gray-400">Nothing to read yet.</p>
-          <button
-            type="button"
-            onClick={() => signOut(auth.login)}
-            className="mt-6 text-sm text-gray-500 underline hover:text-gray-300"
-          >
-            Sign out {auth.login}
-          </button>
-          {auth.signOutFailed && <p className="mt-2 text-red-400">Sign-out failed. Try again.</p>}
-        </>
-      )}
     </main>
   );
 }
