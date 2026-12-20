@@ -109,6 +109,28 @@ describe("fetchHackerNews", () => {
     expect(stories[0]?.contentHtml).toContain("First paragraph of a synthetic linked article");
   });
 
+  it("embeds a direct image link story as an img tag", async () => {
+    const fetchFn: Fetch = async (input) => {
+      const url = String(input);
+      if (url === `${API}/topstories.json`) return Response.json([142]);
+      if (url === `${API}/item/142.json`) {
+        return Response.json({
+          id: 142,
+          type: "story",
+          title: "Direct screenshot",
+          url: "https://example.com/pic.png",
+          time: 1_800_000_000,
+        });
+      }
+      if (url === "https://example.com/pic.png") {
+        return new Response("png", { headers: { "Content-Type": "image/png" } });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const stories = await fetchHackerNews(fetchFn, 1, { lookup: publicLookup });
+    expect(stories[0]?.contentHtml).toBe('<img src="https://example.com/pic.png" alt="">');
+  });
+
   it("keeps a link story with null content when its page cannot be fetched", async () => {
     const { fetchFn } = fakeApi({
       [`${API}/topstories.json`]: [151],
