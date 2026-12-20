@@ -1,9 +1,10 @@
 import { and, desc, eq, notExists, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Executor } from "../db/client.ts";
-import { articles, feedbackEvents, sources } from "../db/schema.ts";
+import { articleEmbeddings, articles, feedbackEvents, sources } from "../db/schema.ts";
 import { feedbackFor } from "../shared/feedback.ts";
 import { type ArticleCard, type FeedbackRequest, feedbackRequestSchema } from "../shared/reader.ts";
+import { latestModel } from "./ranking/train.ts";
 
 /**
  * The most articles one queue response carries. Each carries its full HTML, so
@@ -11,8 +12,39 @@ import { type ArticleCard, type FeedbackRequest, feedbackRequestSchema } from ".
  */
 export const QUEUE_LIMIT = 30;
 
-/** Unrated articles from enabled sources, newest first. */
+/**
+ * How much age counts against an article, in the model's units (log-odds)
+ * per step of ln(1 + age in days): a day costs 0.7, a week 2.1, a month 3.4.
+ * News goes stale, so a slightly less liked article from today beats a
+ * liked one from last month.
+ */
+export const RECENCY_WEIGHT = 1;
+
+/**
+ * The model's score is clamped to ±this before the age penalty, so a strong
+ * like can't keep a stale article on top: at most about two months' worth.
+ */
+export const SCORE_LIMIT = 4;
+
+/**
+ * Unrated articles from enabled sources, best first: by the latest
+ * preference model's score minus an age penalty. Before there is a model, and
+ * for articles not embedded yet (or embedded by another embedding model than
+ * the one it was trained on), the score is 0, which leaves newest first.
+ */
 export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<ArticleCard[]> {
+  const model = await latestModel(db);
+  const ageDays = sql`greatest(0, extract(epoch from now() - coalesce(${articles.publishedAt}, ${articles.fetchedAt})) / 86400.0)`;
+  // `<#>` is pgvector's negative inner product.
+  const preference = model
+    ? sql`case when ${articleEmbeddings.model} = ${model.embeddingModel}
+        then least(greatest(
+          -(${articleEmbeddings.embedding} <#> ${JSON.stringify(model.weights)}::vector)
+            + ${model.bias}::float8
+            + coalesce((${JSON.stringify(model.sourceBias)}::jsonb ->> ${articles.sourceId}::text)::float8, 0),
+          ${-SCORE_LIMIT}::float8), ${SCORE_LIMIT}::float8)
+        else 0 end`
+    : sql`0`;
   const rows = await db
     .select({
       id: articles.id,
@@ -25,6 +57,7 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
     })
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
     .where(
       and(
         eq(sources.enabled, true),
@@ -36,7 +69,11 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
         ),
       ),
     )
-    .orderBy(desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`), desc(articles.id))
+    .orderBy(
+      desc(sql`${preference} - ${RECENCY_WEIGHT}::float8 * ln(1 + ${ageDays})`),
+      desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
+      desc(articles.id),
+    )
     .limit(limit);
   return rows.map((row) => ({ ...row, publishedAt: row.publishedAt?.toISOString() ?? null }));
 }

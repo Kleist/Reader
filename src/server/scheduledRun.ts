@@ -3,14 +3,15 @@ import { embedPendingArticles } from "./embeddings/run.ts";
 import type { Embed } from "./embeddings/voyage.ts";
 import type { Fetch } from "./fetchers/http.ts";
 import { fetchAllSources, type Logger } from "./fetchers/run.ts";
+import { retrainIfStale } from "./ranking/train.ts";
 
 export type Embedding = { embed: Embed; model: string };
 
 /**
- * One scheduled run: fetch every source, then embed what is new, so new
- * articles are ready to rank by the next queue load. Without `embedding`
- * (no API key) only fetching runs. A failed embed is logged as such and does
- * not undo the fetch.
+ * One scheduled run: fetch every source, embed what is new, then retrain the
+ * preference model if there are new swipes, so the next queue load is ranked
+ * with all of them. Without `embedding` (no API key) only fetching runs. A
+ * failed step is logged as such and does not undo the steps before it.
  */
 export function createScheduledRun(
   db: Executor,
@@ -27,6 +28,11 @@ export function createScheduledRun(
       await embedPendingArticles(db, embedding.embed, log, { model: embedding.model, skip });
     } catch (error) {
       log.error("embed: run failed:", error);
+    }
+    try {
+      await retrainIfStale(db, embedding.model, log);
+    } catch (error) {
+      log.error("rank: training failed:", error);
     }
   };
 }

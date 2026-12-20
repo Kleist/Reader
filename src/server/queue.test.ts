@@ -3,7 +3,14 @@ import { Hono } from "hono";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb, type Executor } from "../db/client.ts";
 import { inRollback } from "../db/rollback.ts";
-import { articles, feedbackEvents, sources } from "../db/schema.ts";
+import {
+  articleEmbeddings,
+  articles,
+  EMBEDDING_DIMENSIONS,
+  feedbackEvents,
+  preferenceModels,
+  sources,
+} from "../db/schema.ts";
 import { queueResponseSchema } from "../shared/reader.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
@@ -86,6 +93,55 @@ describe.runIf(url)("reading queue", () => {
         sourceTitle: "queue-on",
         publishedAt: "2099-03-01T00:00:00.000Z",
       });
+    });
+  });
+
+  it("ranks by the latest model's score, with an age penalty", async () => {
+    await inRollback(db, async (tx) => {
+      await tx.delete(preferenceModels);
+      const axis = (i: number) =>
+        Array.from({ length: EMBEDDING_DIMENSIONS }, (_, j) => (j === i ? 1 : 0));
+      const source = await addSource(tx, "ranked");
+      const day = 86_400_000;
+      const now = Date.now();
+      const likedOld = await addArticle(tx, source, "liked-old", new Date(now - 30 * day));
+      const likedToday = await addArticle(tx, source, "liked-today", new Date(now - day / 24));
+      const dislikedToday = await addArticle(
+        tx,
+        source,
+        "disliked-today",
+        new Date(now - day / 48),
+      );
+      const unembedded = await addArticle(tx, source, "unembedded", new Date(now - 2 * day));
+      const otherModel = await addArticle(tx, source, "other-model", new Date(now - 3 * day));
+      const stale = await addArticle(tx, source, "stale", new Date(now - 365 * day));
+      await tx.insert(articleEmbeddings).values([
+        { articleId: otherModel, model: "older-model", embedding: axis(0) },
+        { articleId: stale, model: "fake", embedding: axis(0) },
+        { articleId: likedOld, model: "fake", embedding: axis(0) },
+        { articleId: likedToday, model: "fake", embedding: axis(0) },
+        { articleId: dislikedToday, model: "fake", embedding: axis(1) },
+      ]);
+      // Likes topic 0 (+10, clamped to +4), dislikes topic 1 (-3); this source is neutral.
+      const weights = axis(0).map((x, j) => (j === 1 ? -3 : 10 * x));
+      await tx.insert(preferenceModels).values({
+        lastFeedbackEventId: 0,
+        exampleCount: 0,
+        ratedEmbeddedCount: 0,
+        embeddingModel: "fake",
+        weights,
+        bias: 0,
+        sourceBias: { [String(source)]: 0 },
+      });
+
+      const queue = await loadQueue(tx, 10_000);
+      const ours = [likedOld, likedToday, dislikedToday, unembedded, otherModel, stale];
+      const order = queue.map((a) => a.id).filter((id) => ours.includes(id));
+      // Clamped score minus ln(1 + age in days): liked today ≈ 4, liked a month ago
+      // ≈ 4 - 3.4, not embedded 2 days ago ≈ 0 - 1.1, embedded by another model
+      // 3 days ago ≈ 0 - 1.4, liked a year ago ≈ 4 - 5.9 (10 - 5.9 unclamped would
+      // come second), disliked today ≈ -3.
+      expect(order).toEqual([likedToday, likedOld, unembedded, otherModel, stale, dislikedToday]);
     });
   });
 

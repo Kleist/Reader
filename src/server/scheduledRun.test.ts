@@ -2,8 +2,16 @@ import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb, type Tx } from "../db/client.ts";
 import { inRollback } from "../db/rollback.ts";
-import { articleEmbeddings, articles, EMBEDDING_DIMENSIONS, sources } from "../db/schema.ts";
+import {
+  articleEmbeddings,
+  articles,
+  EMBEDDING_DIMENSIONS,
+  preferenceModels,
+  sources,
+} from "../db/schema.ts";
 import type { Embed } from "./embeddings/voyage.ts";
+import { recordFeedback } from "./queue.ts";
+import { MIN_PER_CLASS } from "./ranking/train.ts";
 import { createScheduledRun } from "./scheduledRun.ts";
 
 const url = process.env.DATABASE_URL;
@@ -67,6 +75,42 @@ describe.runIf(url)("createScheduledRun", () => {
       };
       await createScheduledRun(tx, notModified, { embed: failing, model: "fake" }, log)();
       expect(errors).toContainEqual(["embed: run failed:", new Error("Voyage HTTP 503")]);
+    });
+  });
+
+  it("trains a preference model once there are enough swipes", async () => {
+    await inRollback(db, async (tx) => {
+      await tx.delete(preferenceModels);
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "trained", url: "https://example.com/trained" })
+        .returning({ id: sources.id });
+      if (!source) throw new Error("no source");
+      const rows = await tx
+        .insert(articles)
+        .values(
+          Array.from({ length: 2 * MIN_PER_CLASS }, (_, i) => ({
+            sourceId: source.id,
+            externalId: `trained-${i}`,
+            title: `Trained ${i}`,
+          })),
+        )
+        .returning({ id: articles.id });
+      for (const [i, row] of rows.entries()) {
+        await recordFeedback(tx, {
+          articleId: row.id,
+          gesture: i % 2 ? "swipeLeft" : "swipeRight",
+        });
+      }
+      // A different axis per article ("Trained 3" → axis 3), so likes and dislikes differ.
+      const spread: Embed = async (texts) =>
+        texts.map((text) => {
+          const axis = Number(/Trained (\d+)/.exec(text)?.[1] ?? 0);
+          return Array.from({ length: EMBEDDING_DIMENSIONS }, (_, j) => (j === axis ? 1 : 0));
+        });
+      const { log } = recordingLog();
+      await createScheduledRun(tx, notModified, { embed: spread, model: "fake" }, log)();
+      expect(await tx.select().from(preferenceModels)).toHaveLength(1);
     });
   });
 });
