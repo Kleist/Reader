@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fetchIntervalMinutes, loadAuthConfig } from "./env.ts";
+import { fetchIntervalMinutes, loadAuthConfig, voyageApiKey } from "./env.ts";
 
 const validEnv = {
   GITHUB_CLIENT_ID: "test-client-id",
@@ -53,5 +53,15 @@ describe("fetchIntervalMinutes", () => {
     expect(() => fetchIntervalMinutes({ FETCH_INTERVAL_MINUTES: value })).toThrow(
       /FETCH_INTERVAL_MINUTES/,
     );
+  });
+});
+
+describe("voyageApiKey", () => {
+  it("reads VOYAGE_API_KEY", () => {
+    expect(voyageApiKey({ VOYAGE_API_KEY: " pa-key " })).toBe("pa-key");
+  });
+
+  it.each([{}, { VOYAGE_API_KEY: "" }, { VOYAGE_API_KEY: "  " }])("is unset for %j", (env) => {
+    expect(voyageApiKey(env)).toBeUndefined();
   });
 });

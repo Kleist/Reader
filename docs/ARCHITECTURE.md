@@ -67,8 +67,18 @@ API, so subscriptions never pass through an endpoint before login exists.
    embedding plus simple features (source, author, keywords) as input. The
    queue is ordered by its score.
 
-The embedding provider is chosen in the PR that adds embeddings; the API key
-lives in Fly secrets.
+Embeddings come from Voyage AI's `voyage-4-lite` (multilingual, 1024
+dimensions, 200M free tokens, then $0.02 per million), called with `fetch`
+in `src/server/embeddings/`. The text embedded is the title, source, author
+and the first 4,000 characters of the article's text. Right after each fetch
+run, the scheduler embeds articles that have none yet, newest first, up to
+640 per run, so a slow run (at worst ten one-minute timeouts) pushes the
+next fetch back rather than overlapping it. An article Voyage refuses is
+logged by id and skipped until the server restarts, so it can't block the
+rest. The key is the `VOYAGE_API_KEY` Fly secret; without it nothing is
+embedded. Article text is sent to Voyage, so it sees what the owner
+subscribes to, not what they swipe; the account opts out of training on it
+(SETUP.md).
 
 ## Privacy
 
