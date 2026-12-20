@@ -105,6 +105,11 @@ test("accidents past the end don't mark the article read", async ({ page, hasTou
     await touchPath(page, path);
     await unrated();
     await expect(page.getByRole("article")).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    // A full pull that the system takes away (notification shade, back gesture).
+    const pull = [{ x, y }];
+    for (let i = 1; i <= 16; i++) pull.push({ x, y: y - i * 16 });
+    await touchPath(page, pull, { holdMs: 150, cancel: true });
+    await unrated();
     return;
   }
 

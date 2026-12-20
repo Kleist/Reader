@@ -120,19 +120,25 @@ export function usePullToRead(
       else set(0);
     }
 
+    function onTouchCancel() {
+      // The system took the touch (notification shade, back gesture): never a read.
+      touch = null;
+      set(0);
+    }
+
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("wheel", onWheel, { passive: true });
     el.addEventListener("touchstart", onTouchStart, { passive: true });
     el.addEventListener("touchmove", onTouchMove, { passive: true });
     el.addEventListener("touchend", onTouchEnd);
-    el.addEventListener("touchcancel", onTouchEnd);
+    el.addEventListener("touchcancel", onTouchCancel);
     return () => {
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("wheel", onWheel);
       el.removeEventListener("touchstart", onTouchStart);
       el.removeEventListener("touchmove", onTouchMove);
       el.removeEventListener("touchend", onTouchEnd);
-      el.removeEventListener("touchcancel", onTouchEnd);
+      el.removeEventListener("touchcancel", onTouchCancel);
       window.clearTimeout(resetTimer.current);
     };
   }, [scrollRef, set, add]);

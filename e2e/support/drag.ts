@@ -39,8 +39,15 @@ export async function dragCard(
   }
 }
 
-/** Moves one finger through `points` (absolute page positions), 16ms apart, then lifts it. */
-export async function touchPath(page: Page, points: readonly { x: number; y: number }[]) {
+/**
+ * Moves one finger through `points` (absolute page positions), 16ms apart, then
+ * lifts it, or with `cancel` has the system take the touch away instead.
+ */
+export async function touchPath(
+  page: Page,
+  points: readonly { x: number; y: number }[],
+  { holdMs = 0, cancel = false } = {},
+) {
   const [start, ...rest] = points;
   if (!start) return;
   const cdp = await page.context().newCDPSession(page);
@@ -49,6 +56,10 @@ export async function touchPath(page: Page, points: readonly { x: number; y: num
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
     await page.waitForTimeout(16);
   }
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  if (holdMs) await page.waitForTimeout(holdMs);
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: cancel ? "touchCancel" : "touchEnd",
+    touchPoints: [],
+  });
   await cdp.detach();
 }
