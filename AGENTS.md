@@ -28,3 +28,27 @@ review on its own and safe to revert on its own.
   is fine; never rewrite `main`.
 - **Pull requests are merged without squashing** (rebase or merge commit), so
   the commits survive on `main`.
+
+## Commands
+
+- `pnpm check`: Biome lint and format check. Must pass.
+- `pnpm fix`: auto-fix formatting and lint.
+
+## Definition of done
+
+1. `pnpm check` passes locally.
+2. Commits follow the rules above, and the PR says why in its description.
+
+## Rules
+
+- **Privacy.** The repo is public; the owner's data is not. Never commit
+  subscriptions, OPML files, articles, swipes, `.env` files, database dumps or
+  real fixtures. Test data is synthetic. Secrets live in Fly and GitHub secrets.
+- **No personal data before auth.** Until the GitHub-login allowlist exists,
+  add no endpoint that reads or writes sources, articles or feedback.
+- **Validate at boundaries.** Every request body, query string, env var and
+  fetched payload is parsed with Zod (or `requireEnv`) before use.
+- **No new dependency** without saying in the PR why the standard library or an
+  existing dependency is not enough.
+- No `any`, no non-null `!`, no disabled lint rules, no skipped tests to get green.
+- Keep it small: no abstractions for a second case that does not exist yet.
