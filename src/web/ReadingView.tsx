@@ -73,6 +73,7 @@ export function ReadingView({ client, account }: Props) {
         <QueueCard
           key={current.id}
           article={current}
+          next={queue?.[1]}
           onRate={(gesture) => rate(current, gesture)}
         />
       ) : (

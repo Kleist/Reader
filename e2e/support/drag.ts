@@ -1,0 +1,40 @@
+import type { Page } from "@playwright/test";
+
+type Point = { x: number; y: number };
+type Drag = { dx: number; dy?: number; steps?: number; holdMs?: number; from?: Point };
+
+/**
+ * Drags across the current article like a finger (touch devices) or a mouse,
+ * from its centre or `from`. `holdMs` pauses before release, so the drag has no fling.
+ */
+export async function dragCard(
+  page: Page,
+  hasTouch: boolean,
+  { dx, dy = 0, steps = 12, holdMs = 0, from }: Drag,
+) {
+  const box = await page.getByRole("article").boundingBox();
+  if (!box) throw new Error("No article on screen");
+  const { x, y } = from ?? { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const at = (i: number) => ({ x: x + (dx * i) / steps, y: y + (dy * i) / steps });
+
+  if (hasTouch) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0)] });
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at(i)] });
+      await page.waitForTimeout(16);
+    }
+    if (holdMs) await page.waitForTimeout(holdMs);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(at(i).x, at(i).y);
+      await page.waitForTimeout(16);
+    }
+    if (holdMs) await page.waitForTimeout(holdMs);
+    await page.mouse.up();
+  }
+}

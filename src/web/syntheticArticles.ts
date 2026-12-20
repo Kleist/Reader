@@ -48,7 +48,9 @@ export const syntheticArticles: readonly ArticleCard[] = [
     author: "example_user",
     url: "https://example.net/editor",
     publishedAt: "2026-12-16T17:45:00Z",
-    contentHtml: `<p>A small editor written as an exercise.</p><pre><code>while (running) {\n  render(buffer);\n  handle(readKey());\n}</code></pre>${paragraphs("text editors", 6)}`,
+    contentHtml: `<p>A small editor written as an exercise.</p><pre><code>// A long line, so the block scrolls sideways on a phone: render(buffer, cursor, selection, viewport);
+while (running) {
+  render(buffer);\n  handle(readKey());\n}</code></pre>${paragraphs("text editors", 6)}`,
   },
   {
     id: 5,

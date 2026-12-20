@@ -29,7 +29,8 @@ test("the buttons rate the article and advance", async ({ page }) => {
 
 test("shows an empty state when the queue is done", async ({ page }) => {
   await page.goto("/");
-  for (const _ of syntheticArticles) {
+  for (let left = syntheticArticles.length; left > 0; left--) {
+    await expect(page.getByText(`${left} left`)).toBeVisible();
     await page.getByRole("button", { name: "Don't like" }).click();
   }
   await expect(page.getByRole("heading", { name: "All caught up" })).toBeVisible();
@@ -40,7 +41,7 @@ test("article HTML is sanitized", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Don't like" }).click();
   await expect(page.getByRole("heading", articleHeading(1))).toBeVisible();
-  const content = page.getByTestId("article-content");
+  const content = page.getByRole("article").getByTestId("article-content");
   await expect(content.getByText("Inline styles are dropped.")).toBeVisible();
   await expect(content.locator("script, [onerror], [style]")).toHaveCount(0);
   await page.waitForLoadState("networkidle");
