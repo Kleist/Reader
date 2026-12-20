@@ -1,4 +1,5 @@
 import DOMPurify from "dompurify";
+import { stripInlineAds } from "./stripAds.ts";
 
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node instanceof HTMLAnchorElement) {
@@ -13,7 +14,8 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 
 /**
  * Turns untrusted article HTML from a feed into inert DOM: no scripts, event
- * handlers, forms or styles, so a feed can neither run code nor restyle the app.
+ * handlers, forms, styles, or inline ads/sponsor blocks, so a feed can neither
+ * run code nor restyle the app.
  */
 export function sanitizeArticleHtml(html: string): DocumentFragment {
   const fragment = DOMPurify.sanitize(html, {
@@ -22,5 +24,7 @@ export function sanitizeArticleHtml(html: string): DocumentFragment {
     FORBID_ATTR: ["style"],
     RETURN_DOM_FRAGMENT: true,
   });
-  return fragment ?? document.createDocumentFragment();
+  if (!fragment) return document.createDocumentFragment();
+  stripInlineAds(fragment);
+  return fragment;
 }
