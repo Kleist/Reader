@@ -5,6 +5,7 @@ import { MenuButton, NavMenu, type View } from "./NavMenu.tsx";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
 import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
+import { SourcesDialog } from "./SourcesDialog.tsx";
 
 const meSchema = z.object({ login: z.string() });
 
@@ -31,6 +32,7 @@ export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
   const [view, setView] = useState<View>("queue");
   const [menuOpen, setMenuOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   // Shared so the reading list waits for any in-flight feedback/undo before fetching.
   const outbox = useRef<Promise<void>>(Promise.resolve());
 
@@ -68,7 +70,7 @@ export function App() {
             banner={<PreviewBanner />}
             menuButton={menuButton}
             account={account}
-            active={view === "queue"}
+            active={view === "queue" && !sourcesOpen}
             outbox={outbox}
           />
         </div>
@@ -85,8 +87,10 @@ export function App() {
           open={menuOpen}
           view={view}
           onSelect={setView}
+          onOpenSources={() => setSourcesOpen(true)}
           onClose={() => setMenuOpen(false)}
         />
+        <SourcesDialog open={sourcesOpen} onClose={() => setSourcesOpen(false)} />
       </>
     );
   }

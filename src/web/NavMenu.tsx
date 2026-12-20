@@ -38,11 +38,13 @@ export function NavMenu({
   open,
   view,
   onSelect,
+  onOpenSources,
   onClose,
 }: {
   open: boolean;
   view: View;
   onSelect: (view: View) => void;
+  onOpenSources: () => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -112,6 +114,17 @@ export function NavMenu({
             </button>
           );
         })}
+        <hr className="my-1 border-gray-800" />
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onOpenSources();
+          }}
+          className="rounded-md px-3 py-2 text-left text-sm font-medium text-gray-300 hover:bg-gray-900 hover:text-white"
+        >
+          Sources
+        </button>
       </nav>
     </dialog>
   );
