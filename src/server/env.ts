@@ -44,3 +44,19 @@ export function loadAuthConfig(env: Record<string, string | undefined> = process
     secureCookies: env.NODE_ENV === "production",
   };
 }
+
+const minutes = z.coerce
+  .number()
+  .int()
+  .min(1)
+  .max(24 * 60)
+  .default(20);
+
+/** How often to fetch sources: FETCH_INTERVAL_MINUTES, 20 when unset. */
+export function fetchIntervalMinutes(env: NodeJS.ProcessEnv = process.env): number {
+  const parsed = minutes.safeParse(env.FETCH_INTERVAL_MINUTES);
+  if (!parsed.success) {
+    throw new Error("FETCH_INTERVAL_MINUTES must be a whole number of minutes from 1 to 1440");
+  }
+  return parsed.data;
+}

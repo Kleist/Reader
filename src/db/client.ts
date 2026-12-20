@@ -8,3 +8,6 @@ export function createDb(databaseUrl: string) {
 }
 
 export type Db = ReturnType<typeof createDb>["db"];
+export type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+/** A database or an open transaction: code that takes this can run inside either. */
+export type Executor = Db | Tx;

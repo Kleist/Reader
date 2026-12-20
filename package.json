@@ -15,11 +15,13 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "db:generate": "drizzle-kit generate",
-    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts"
+    "db:migrate": "tsx --env-file-if-exists=.env src/db/migrate.ts",
+    "source:add": "tsx --env-file-if-exists=.env src/db/add-source.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "drizzle-orm": "^0.45.4",
+    "feedsmith": "^3.1.0",
     "hono": "^5.0.3",
     "postgres": "^4.3.0",
     "react": "^19.3.1",
