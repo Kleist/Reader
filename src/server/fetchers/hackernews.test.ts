@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import type { HostLookup } from "./content.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
 
 const API = "https://hacker-news.firebaseio.com/v0";
+const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
 const ARTICLE_HTML = `<!doctype html>
 <html>
@@ -64,7 +66,7 @@ describe("fetchHackerNews", () => {
       },
     );
 
-    const stories = await fetchHackerNews(fetchFn, 5);
+    const stories = await fetchHackerNews(fetchFn, 5, { lookup: publicLookup });
     expect(stories).toHaveLength(2);
     expect(stories[0]).toMatchObject({
       externalId: "101",
@@ -86,6 +88,27 @@ describe("fetchHackerNews", () => {
     expect(requested).not.toContain(`${API}/item/106.json`);
   });
 
+  it("fetches linked content when story.text is an empty string", async () => {
+    const { fetchFn } = fakeApi(
+      {
+        [`${API}/topstories.json`]: [141],
+        [`${API}/item/141.json`]: {
+          id: 141,
+          type: "story",
+          title: "Empty text link",
+          url: "https://example.com/empty-text",
+          text: "",
+          time: 1_800_000_000,
+        },
+      },
+      {
+        "https://example.com/empty-text": ARTICLE_HTML,
+      },
+    );
+    const stories = await fetchHackerNews(fetchFn, 1, { lookup: publicLookup });
+    expect(stories[0]?.contentHtml).toContain("First paragraph of a synthetic linked article");
+  });
+
   it("keeps a link story with null content when its page cannot be fetched", async () => {
     const { fetchFn } = fakeApi({
       [`${API}/topstories.json`]: [151],
@@ -97,7 +120,7 @@ describe("fetchHackerNews", () => {
         time: 1_800_000_000,
       },
     });
-    const stories = await fetchHackerNews(fetchFn);
+    const stories = await fetchHackerNews(fetchFn, 30, { lookup: publicLookup });
     expect(stories).toEqual([
       {
         externalId: "151",
@@ -136,6 +159,7 @@ describe("fetchHackerNews", () => {
     );
 
     const stories = await fetchHackerNews(fetchFn, 2, {
+      lookup: publicLookup,
       skipContent: async (ids) => {
         expect(ids).toEqual(["161", "162"]);
         return new Set(["161"]);
@@ -160,6 +184,7 @@ describe("fetchHackerNews", () => {
     });
     let called = false;
     await fetchHackerNews(fetchFn, 1, {
+      lookup: publicLookup,
       skipContent: async () => {
         called = true;
         return new Set();
@@ -191,10 +216,10 @@ describe("fetchHackerNews", () => {
       inFlight -= 1;
       return new Response(ARTICLE_HTML, { headers: { "Content-Type": "text/html" } });
     };
-    const stories = await fetchHackerNews(fetchFn, ids.length);
+    const stories = await fetchHackerNews(fetchFn, ids.length, { lookup: publicLookup });
     expect(stories).toHaveLength(ids.length);
     expect(maxInFlight).toBeGreaterThan(1);
-    expect(maxInFlight).toBeLessThanOrEqual(5);
+    expect(maxInFlight).toBeLessThanOrEqual(4);
   });
 
   it("skips items that fail and keeps the rest", async () => {

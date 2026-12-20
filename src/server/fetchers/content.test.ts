@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { extractArticleContent, fetchArticleContent } from "./content.ts";
+import { extractArticleContent, fetchArticleContent, type HostLookup } from "./content.ts";
 import type { Fetch } from "./http.ts";
 
 const ARTICLE_HTML = `<!doctype html>
@@ -18,6 +18,8 @@ const ARTICLE_HTML = `<!doctype html>
     <footer>Copyright Example</footer>
   </body>
 </html>`;
+
+const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
 describe("extractArticleContent", () => {
   it("extracts the main article HTML and strips navigation", () => {
@@ -38,6 +40,15 @@ describe("extractArticleContent", () => {
     expect(html).toContain('src="https://example.com/img/diagram.png"');
   });
 
+  it("preserves and resolves a relative existing base element", () => {
+    const withRelativeBase = ARTICLE_HTML.replace(
+      "<head>",
+      '<head><base href="/subpath/">',
+    ).replace('href="/more"', 'href="more"');
+    const html = extractArticleContent(withRelativeBase, "https://example.com/posts/essay");
+    expect(html).toContain('href="https://example.com/subpath/more"');
+  });
+
   it("replaces an invalid existing base element", () => {
     const withBadBase = ARTICLE_HTML.replace("<head>", '<head><base href="javascript:alert(1)">');
     const html = extractArticleContent(withBadBase, "https://example.com/posts/essay");
@@ -49,7 +60,11 @@ describe("fetchArticleContent", () => {
   it("fetches and extracts HTML article content", async () => {
     const fetchFn: Fetch = async () =>
       new Response(ARTICLE_HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
-    const html = await fetchArticleContent(fetchFn, "https://example.com/posts/essay");
+    const html = await fetchArticleContent(
+      fetchFn,
+      "https://example.com/posts/essay",
+      publicLookup,
+    );
     expect(html).toContain("First paragraph of a synthetic essay");
   });
 
@@ -63,24 +78,34 @@ describe("fetchArticleContent", () => {
     );
     const fetchFn: Fetch = async () =>
       new Response(latin1, { headers: { "Content-Type": "text/html" } });
-    const html = await fetchArticleContent(fetchFn, "https://example.com/posts/essay");
+    const html = await fetchArticleContent(
+      fetchFn,
+      "https://example.com/posts/essay",
+      publicLookup,
+    );
     expect(html).toContain("Syntetisk æøå");
   });
 
   it("returns null for non-HTML responses", async () => {
     const fetchFn: Fetch = async () =>
       new Response("%PDF-1.7", { headers: { "Content-Type": "application/pdf" } });
-    expect(await fetchArticleContent(fetchFn, "https://example.com/paper.pdf")).toBeNull();
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/paper.pdf", publicLookup),
+    ).toBeNull();
   });
 
   it("returns null when Content-Type is missing", async () => {
     const fetchFn: Fetch = async () => new Response(ARTICLE_HTML);
-    expect(await fetchArticleContent(fetchFn, "https://example.com/no-type")).toBeNull();
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/no-type", publicLookup),
+    ).toBeNull();
   });
 
   it("returns null on 304 responses", async () => {
     const fetchFn: Fetch = async () => new Response(null, { status: 304 });
-    expect(await fetchArticleContent(fetchFn, "https://example.com/unchanged")).toBeNull();
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/unchanged", publicLookup),
+    ).toBeNull();
   });
 
   it("returns null for oversized responses declared via Content-Length", async () => {
@@ -88,7 +113,7 @@ describe("fetchArticleContent", () => {
       new Response(ARTICLE_HTML, {
         headers: { "Content-Type": "text/html", "Content-Length": String(10 * 1024 * 1024) },
       });
-    expect(await fetchArticleContent(fetchFn, "https://example.com/huge")).toBeNull();
+    expect(await fetchArticleContent(fetchFn, "https://example.com/huge", publicLookup)).toBeNull();
   });
 
   it("returns null when a streamed body exceeds the limit without Content-Length", async () => {
@@ -101,11 +126,15 @@ describe("fetchArticleContent", () => {
     });
     const fetchFn: Fetch = async () =>
       new Response(stream, { headers: { "Content-Type": "text/html" } });
-    expect(await fetchArticleContent(fetchFn, "https://example.com/stream")).toBeNull();
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/stream", publicLookup),
+    ).toBeNull();
   });
 
-  it("follows public redirects and resolves relative links against the final URL", async () => {
-    const fetchFn: Fetch = async (input) => {
+  it("follows public redirects, shares one timeout signal, and resolves links against final URL", async () => {
+    const signals: (AbortSignal | null | undefined)[] = [];
+    const fetchFn: Fetch = async (input, init) => {
+      signals.push(init?.signal);
       if (String(input) === "https://example.com/old") {
         return new Response(null, {
           status: 302,
@@ -114,8 +143,10 @@ describe("fetchArticleContent", () => {
       }
       return new Response(ARTICLE_HTML, { headers: { "Content-Type": "text/html" } });
     };
-    const html = await fetchArticleContent(fetchFn, "https://example.com/old");
+    const html = await fetchArticleContent(fetchFn, "https://example.com/old", publicLookup);
     expect(html).toContain('href="https://cdn.example.org/more"');
+    expect(signals).toHaveLength(2);
+    expect(signals[0]).toBe(signals[1]);
   });
 
   it("blocks redirects to private or internal hosts", async () => {
@@ -127,11 +158,43 @@ describe("fetchArticleContent", () => {
         headers: { Location: "http://169.254.169.254/latest/meta-data/" },
       });
     };
-    expect(await fetchArticleContent(fetchFn, "https://example.com/bounce")).toBeNull();
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/bounce", publicLookup),
+    ).toBeNull();
     expect(requested).toEqual(["https://example.com/bounce"]);
   });
 
-  it("returns null for non-http(s), loopback, private, and internal URLs without fetching", async () => {
+  it("blocks hostnames that resolve to private or loopback IPs", async () => {
+    let called = false;
+    const fetchFn: Fetch = async () => {
+      called = true;
+      return new Response(ARTICLE_HTML, { headers: { "Content-Type": "text/html" } });
+    };
+    const privateDns: HostLookup = async () => [{ address: "127.0.0.1", family: 4 }];
+    expect(
+      await fetchArticleContent(fetchFn, "https://localtest.example/admin", privateDns),
+    ).toBeNull();
+    const mappedDns: HostLookup = async () => [{ address: "::ffff:169.254.169.254", family: 6 }];
+    expect(await fetchArticleContent(fetchFn, "https://rebind.example/meta", mappedDns)).toBeNull();
+    expect(called).toBe(false);
+  });
+
+  it("returns null when DNS lookup fails or returns no addresses", async () => {
+    let called = false;
+    const fetchFn: Fetch = async () => {
+      called = true;
+      return new Response(ARTICLE_HTML, { headers: { "Content-Type": "text/html" } });
+    };
+    const failingDns: HostLookup = async () => {
+      throw new Error("ENOTFOUND");
+    };
+    const emptyDns: HostLookup = async () => [];
+    expect(await fetchArticleContent(fetchFn, "https://missing.example/", failingDns)).toBeNull();
+    expect(await fetchArticleContent(fetchFn, "https://empty.example/", emptyDns)).toBeNull();
+    expect(called).toBe(false);
+  });
+
+  it("returns null for non-http(s), loopback, private, IPv4-embedded IPv6, and internal URLs", async () => {
     let called = false;
     const fetchFn: Fetch = async () => {
       called = true;
@@ -145,22 +208,31 @@ describe("fetchArticleContent", () => {
       "http://192.168.1.1/router",
       "http://169.254.169.254/latest/meta-data/",
       "http://[::1]/local",
+      "http://[::ffff:127.0.0.1]/local",
+      "http://[::ffff:169.254.169.254]/latest/meta-data/",
+      "http://[::ffff:10.0.0.1]/internal",
+      "http://[0:0:0:0:0:ffff:127.0.0.1]/local",
+      "http://[::127.0.0.1]/compat",
+      "http://[64:ff9b::127.0.0.1]/nat64",
+      "http://[2002:7f00:0001::]/6to4",
       "http://app.internal/metrics",
     ]) {
-      expect(await fetchArticleContent(fetchFn, url)).toBeNull();
+      expect(await fetchArticleContent(fetchFn, url, publicLookup)).toBeNull();
     }
     expect(called).toBe(false);
   });
 
   it("returns null when the HTTP request fails", async () => {
     const fetchFn: Fetch = async () => new Response("Forbidden", { status: 403 });
-    expect(await fetchArticleContent(fetchFn, "https://example.com/blocked")).toBeNull();
+    expect(
+      await fetchArticleContent(fetchFn, "https://example.com/blocked", publicLookup),
+    ).toBeNull();
   });
 
   it("returns null when fetch throws", async () => {
     const fetchFn: Fetch = async () => {
       throw new Error("network down");
     };
-    expect(await fetchArticleContent(fetchFn, "https://example.com/down")).toBeNull();
+    expect(await fetchArticleContent(fetchFn, "https://example.com/down", publicLookup)).toBeNull();
   });
 });
