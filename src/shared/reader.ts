@@ -23,6 +23,20 @@ export const articleHeadlineSchema = z.object({
 });
 export type ArticleHeadline = z.infer<typeof articleHeadlineSchema>;
 
+/** One email inside a grouped mailing-list thread card, in chronological order. */
+export const threadMessageSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string(),
+  author: z.string().nullable(),
+  url: z.string().nullable(),
+  publishedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** Untrusted HTML from the source: sanitize before rendering. */
+  contentHtml: z.string().nullable(),
+  /** True when this mail was already rated/read earlier: shown collapsed by default. */
+  read: z.boolean(),
+});
+export type ThreadMessage = z.infer<typeof threadMessageSchema>;
+
 /**
  * The client's view of the reading queue: what the reading view needs to show
  * one article and to report a gesture on it.
@@ -30,8 +44,19 @@ export type ArticleHeadline = z.infer<typeof articleHeadlineSchema>;
 export const articleCardSchema = articleHeadlineSchema.extend({
   /** Untrusted HTML from the source: sanitize before rendering. */
   contentHtml: z.string().nullable(),
+  /** Present when multiple mailing-list messages share this card, oldest first. */
+  messages: z.array(threadMessageSchema).optional(),
 });
 export type ArticleCard = z.infer<typeof articleCardSchema>;
+
+/** The unread article IDs that rating a card applies to (all unread mails in a thread, else the card itself). */
+export function unreadArticleIds(article: ArticleCard): number[] {
+  if (article.messages && article.messages.length > 0) {
+    const unread = article.messages.filter((m) => !m.read).map((m) => m.id);
+    return unread.length > 0 ? unread : [article.id];
+  }
+  return [article.id];
+}
 
 /** Body of GET /api/articles/:id. */
 export const articleResponseSchema = z.object({ article: articleCardSchema });
@@ -92,9 +117,13 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
     ...article,
     rating: ratings.get(article.id) ?? null,
   });
-  const headline = ({ contentHtml: _, ...rest }: ArticleCard): ArticleHeadline => rest;
+  const headline = ({ contentHtml: _, messages: __, ...rest }: ArticleCard): ArticleHeadline =>
+    rest;
+  const knownIds = new Set(
+    articles.flatMap((article) => [article.id, ...unreadArticleIds(article)]),
+  );
   const known = (articleId: number) => {
-    if (!articles.some((article) => article.id === articleId)) {
+    if (!knownIds.has(articleId)) {
       throw new Error(`Unknown article ${articleId}`);
     }
   };
@@ -105,11 +134,16 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
       return withRating(article);
     },
     async fetchQueue() {
-      return articles.filter((article) => !ratings.has(article.id));
+      return articles.filter(
+        (article) => !unreadArticleIds(article).every((id) => ratings.has(id)),
+      );
     },
     async fetchReadingList() {
       return articles
-        .filter((article) => readLater.has(article.id))
+        .filter(
+          (article) =>
+            readLater.has(article.id) || unreadArticleIds(article).some((id) => readLater.has(id)),
+        )
         .map((article) => headline(withRating(article)));
     },
     async fetchHistory(options = {}) {
