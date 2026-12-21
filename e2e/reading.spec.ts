@@ -218,7 +218,12 @@ test("strips inline sponsored blocks and ad embeds from article HTML", async ({ 
 test("signing out leaves the reading view", async ({ page }) => {
   await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
   await openFirstArticle(page);
-  await page.getByRole("button", { name: "Sign out e2e-user" }).click();
+  await expect(page.getByRole("button", { name: "Sign out e2e-user" })).toBeHidden();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .getByRole("dialog", { name: "Navigation" })
+    .getByRole("button", { name: "Sign out e2e-user" })
+    .click();
   await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(0);
 });

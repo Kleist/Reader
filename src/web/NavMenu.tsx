@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 import type { View } from "./navigation.ts";
 
 const navItems: readonly { view: View; label: string }[] = [
@@ -41,12 +41,15 @@ export function NavMenu({
   onSelect,
   onOpenSources,
   onClose,
+  account,
 }: {
   open: boolean;
   view: View;
   onSelect: (view: View) => void;
   onOpenSources: () => void;
   onClose: () => void;
+  /** Account controls (sign out), shown at the bottom of the menu. */
+  account?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
 
@@ -80,7 +83,7 @@ export function NavMenu({
           onClose();
         }
       }}
-      className="m-0 h-dvh max-h-none w-64 max-w-[80vw] border-r border-gray-800 bg-gray-950 p-0 text-gray-100 backdrop:bg-black/60"
+      className="m-0 h-dvh max-h-none w-64 flex-col open:flex max-w-[80vw] border-r border-gray-800 bg-gray-950 p-0 text-gray-100 backdrop:bg-black/60"
     >
       <div className="flex items-center justify-between border-b border-gray-800 px-4 py-2">
         <span className="text-lg font-semibold">Reader</span>
@@ -127,6 +130,11 @@ export function NavMenu({
           Sources
         </button>
       </nav>
+      {account && (
+        <div className="mt-auto border-t border-gray-800 px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          {account}
+        </div>
+      )}
     </dialog>
   );
 }

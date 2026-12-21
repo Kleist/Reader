@@ -72,7 +72,6 @@ export function App() {
             client={client}
             banner={<PreviewBanner />}
             menuButton={menuButton}
-            account={account}
             active={view === "queue" && !sourcesOpen}
             outbox={outbox}
             selectedId={view === "queue" ? nav.articleId : null}
@@ -86,7 +85,6 @@ export function App() {
             client={client}
             banner={<PreviewBanner />}
             menuButton={menuButton}
-            account={account}
             active={!sourcesOpen}
             selectedId={nav.articleId}
             onOpen={openArticle}
@@ -115,6 +113,7 @@ export function App() {
           onSelect={selectView}
           onOpenSources={() => setSourcesOpen(true)}
           onClose={() => setMenuOpen(false)}
+          account={account}
         />
         <SourcesDialog open={sourcesOpen} onClose={() => setSourcesOpen(false)} />
       </>

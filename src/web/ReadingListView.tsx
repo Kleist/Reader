@@ -13,8 +13,6 @@ import { isForOtherUse } from "./shortcuts.ts";
 
 type Props = {
   client: ReaderClient;
-  /** Account controls, shown in the header. */
-  account: ReactNode;
   /** Optional banner rendered above the header, such as the PR preview indicator. */
   banner?: ReactNode;
   /** Burger menu button, shown in the header. */
@@ -66,7 +64,6 @@ function actionForGesture(gesture: Gesture): { gesture: Gesture; label: string }
 /** Headlines of all articles marked for read later, most likely interesting first. */
 export function ReadingListView({
   client,
-  account,
   banner,
   menuButton,
   active = true,
@@ -275,7 +272,6 @@ export function ReadingListView({
         </div>
         <div className="flex items-center gap-4">
           {articles && <span className="text-sm text-gray-400">{articles.length} saved</span>}
-          {account}
         </div>
       </header>
       {problem && (

@@ -23,8 +23,6 @@ import { isForOtherUse, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   client: ReaderClient;
-  /** Account controls, shown in the header. */
-  account: ReactNode;
   /** Optional banner rendered above the header, such as the PR preview indicator. */
   banner?: ReactNode;
   /** Optional burger menu button, shown in the header. */
@@ -73,7 +71,6 @@ function describe(gesture: Gesture): string {
  */
 export function ReadingView({
   client,
-  account,
   banner,
   menuButton,
   active = true,
@@ -322,7 +319,6 @@ export function ReadingView({
           >
             ?
           </button>
-          {account}
         </div>
       </header>
       <ShortcutHelp open={helpOpen} onClose={() => setHelpOpen(false)} />
