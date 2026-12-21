@@ -1,6 +1,7 @@
 import { createMemoryReaderClient } from "../src/shared/reader.ts";
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
-import { expect, test } from "./support/signedIn.ts";
+import { dragRow } from "./support/drag.ts";
+import { expect, openFirstArticle, test } from "./support/signedIn.ts";
 
 const heading = (index: number) => {
   const article = syntheticArticles[index];
@@ -19,7 +20,7 @@ test("asks for more articles as the queue runs low", async ({ page }) => {
     await route.fulfill({ status: 204 });
   });
 
-  await page.goto("/");
+  await openFirstArticle(page);
   for (let i = 0; i < syntheticArticles.length; i++) {
     await expect(page.getByRole("heading", heading(i))).toBeVisible();
     await page.getByRole("button", { name: "Don't like" }).click();
@@ -29,7 +30,7 @@ test("asks for more articles as the queue runs low", async ({ page }) => {
 
 test("puts the article back when its rating is not saved", async ({ page }) => {
   await page.route("**/api/feedback", (route) => route.fulfill({ status: 500, json: {} }));
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(0))).toBeVisible();
   await page.getByRole("button", { name: "Like", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("Could not save your rating");
@@ -41,7 +42,7 @@ test("offers to sign in again when the session is gone", async ({ page }) => {
   await page.route("**/api/feedback", (route) =>
     route.fulfill({ status: 401, json: { error: "Not signed in" } }),
   );
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Don't like" }).click();
   await expect(page.getByRole("alert")).toContainText("You have been signed out.");
   await expect(page.getByRole("link", { name: "Sign in again" })).toHaveAttribute(
@@ -49,4 +50,64 @@ test("offers to sign in again when the session is gone", async ({ page }) => {
     "/api/auth/login",
   );
   await expect(page.getByRole("heading", heading(0))).toBeVisible();
+});
+
+test("shows the queue as a list, and Back returns from an article to it", async ({
+  page,
+  hasTouch,
+}) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Queue", level: 2 })).toBeVisible();
+  const rows = page.getByRole("listitem");
+  await expect(rows).toHaveCount(syntheticArticles.length);
+  await expect(rows.first()).toContainText(syntheticArticles[0]?.title ?? "");
+  await expect(rows.first().getByTestId("score")).toHaveText("92% match");
+
+  // Opening an article and rating it moves on to the next one, as before.
+  await rows.nth(1).getByRole("button").click();
+  await expect(page.getByRole("heading", heading(1))).toBeVisible();
+  await page.getByRole("button", { name: "Don't like" }).click();
+  await expect(page.getByRole("heading", heading(2))).toBeVisible();
+
+  // Back, from the app or the browser, returns to the list.
+  await page.getByRole("button", { name: "Queue" }).click();
+  await expect(page.getByRole("heading", { name: "Queue", level: 2 })).toBeVisible();
+  await expect(rows).toHaveCount(syntheticArticles.length - 1);
+  await rows.first().getByRole("button").click();
+  await expect(page.getByRole("heading", heading(0))).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Queue", level: 2 })).toBeVisible();
+
+  // Rows can be rated straight from the list with a swipe.
+  await dragRow(page, hasTouch, rows.first(), 180);
+  await expect(page.getByRole("status")).toHaveText(
+    `Liked and saved for later: ${syntheticArticles[0]?.title}`,
+  );
+  await expect(rows).toHaveCount(syntheticArticles.length - 2);
+});
+
+test("an entry for an article that has left the queue shows the list, and Back still works", async ({
+  page,
+  hasTouch,
+}) => {
+  const menu = page.getByRole("dialog", { name: "Navigation" });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await menu.getByRole("button", { name: "Reading list" }).click();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await page.getByRole("button", { name: "Menu" }).click();
+  await menu.getByRole("button", { name: "Queue" }).click();
+
+  const rows = page.getByRole("listitem");
+  await rows.first().getByRole("button").click();
+  await expect(page.getByRole("heading", heading(0))).toBeVisible();
+  await page.goBack();
+  await dragRow(page, hasTouch, rows.first(), -180);
+  await expect(rows).toHaveCount(syntheticArticles.length - 1);
+
+  // Forward to the article that was just rated from the list: it is gone, so the list shows.
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "Queue", level: 2 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
 });

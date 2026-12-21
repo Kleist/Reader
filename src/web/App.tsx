@@ -74,6 +74,10 @@ export function App() {
             account={account}
             active={view === "queue" && !sourcesOpen}
             outbox={outbox}
+            selectedId={view === "queue" ? nav.articleId : null}
+            onOpen={openArticle}
+            onAdvance={replaceArticle}
+            onClose={closeArticle}
           />
         </div>
         {view === "reading-list" && (

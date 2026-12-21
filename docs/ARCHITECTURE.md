@@ -3,8 +3,11 @@
 ## Product
 
 A personal, Google Reader–style news reader. One user, the owner. Articles come
-from many sources and are shown one at a time, best first. The reading view is
-the triage view: every gesture is a training signal.
+from many sources and are listed best first; an opened article is the triage
+view, where every gesture is a training signal and moves on to the next one.
+Rows in a list can be swiped too. The view and the open article live in the
+browser history, so Back returns from an article to its list, and from one
+menu view to the one before.
 
 | Gesture           | Meaning                            |
 | ----------------- | ---------------------------------- |

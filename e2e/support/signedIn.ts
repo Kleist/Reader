@@ -1,4 +1,4 @@
-import { test as base } from "@playwright/test";
+import { test as base, type Page } from "@playwright/test";
 import { createMemoryReaderClient } from "../../src/shared/reader.ts";
 import { syntheticArticles } from "../../src/web/syntheticArticles.ts";
 
@@ -43,3 +43,9 @@ export const test = base.extend({
     await use(page);
   },
 });
+
+/** Opens the app and the first article in the queue list, as the reading tests start. */
+export async function openFirstArticle(page: Page) {
+  await page.goto("/");
+  await page.getByRole("listitem").first().getByRole("button").first().click();
+}

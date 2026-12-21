@@ -1,5 +1,5 @@
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
-import { expect, test } from "./support/signedIn.ts";
+import { expect, openFirstArticle, test } from "./support/signedIn.ts";
 
 function title(index: number): string {
   const article = syntheticArticles[index];
@@ -10,7 +10,7 @@ function title(index: number): string {
 const articleHeading = (index: number) => ({ name: title(index), level: 2 });
 
 test("shows one article at a time with its source", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", articleHeading(0))).toBeVisible();
   await expect(page.getByText("Example Science Blog")).toBeVisible();
   await expect(page.getByRole("heading", articleHeading(1))).toHaveCount(0);
@@ -18,13 +18,13 @@ test("shows one article at a time with its source", async ({ page }) => {
 });
 
 test("shows the model's predicted score on the article", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", articleHeading(0))).toBeVisible();
   await expect(page.getByRole("article").getByTestId("score")).toHaveText("92% match");
 });
 
 test("the buttons rate the article and advance", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Like", exact: true }).click();
   await expect(page.getByRole("heading", articleHeading(1))).toBeVisible();
   await expect(page.getByRole("status")).toHaveText(`Liked and saved for later: ${title(0)}`);
@@ -38,7 +38,7 @@ test("love it rates the article as loved and advances", async ({ page }) => {
   page.on("request", (request) => {
     if (request.url().endsWith("/api/feedback")) sent.push(request.postDataJSON());
   });
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Love it" }).click();
   await expect(page.getByRole("heading", articleHeading(1))).toBeVisible();
   await expect(page.getByRole("status")).toHaveText(`Loved: ${title(0)}`);
@@ -54,7 +54,7 @@ test("love it rates the article as loved and advances", async ({ page }) => {
 });
 
 test("shows an empty state when the queue is done", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   for (let left = syntheticArticles.length; left > 0; left--) {
     await expect(page.getByText(`${left} left`)).toBeVisible();
     await page.getByRole("button", { name: "Don't like" }).click();
@@ -64,7 +64,7 @@ test("shows an empty state when the queue is done", async ({ page }) => {
 });
 
 test("article HTML is sanitized", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Don't like" }).click();
   await expect(page.getByRole("heading", articleHeading(1))).toBeVisible();
   const content = page.getByRole("article").getByTestId("article-content");
@@ -103,7 +103,7 @@ test("renders a direct image URL inline when contentHtml is null", async ({ page
     route.fulfill({ body: onePixelPng, contentType: "image/png" }),
   );
 
-  await page.goto("/");
+  await openFirstArticle(page);
   const image = page.getByRole("article").getByTestId("article-content").locator("img");
   await expect(image).toBeVisible();
   await expect(image).toHaveAttribute("src", "https://example.com/diagram.png");
@@ -137,7 +137,7 @@ test("falls back to the empty-feed message when a direct image URL fails to load
   );
   await page.route("https://example.com/broken.png", (route) => route.fulfill({ status: 404 }));
 
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByText("No text in the feed. Open the original to read it.")).toBeVisible();
   await expect(page.getByRole("article").getByTestId("article-content").locator("img")).toHaveCount(
     0,
@@ -165,7 +165,7 @@ test("prefers contentHtml over a direct image article URL", async ({ page }) => 
     }),
   );
 
-  await page.goto("/");
+  await openFirstArticle(page);
   const content = page.getByRole("article").getByTestId("article-content");
   await expect(content.getByText("Existing article body wins.")).toBeVisible();
   await expect(content.locator("img")).toHaveCount(0);
@@ -203,7 +203,7 @@ test("strips inline sponsored blocks and ad embeds from article HTML", async ({ 
     }),
   );
 
-  await page.goto("/");
+  await openFirstArticle(page);
   const content = page.getByRole("article").getByTestId("article-content");
   await expect(content.getByText("Real intro paragraph.")).toBeVisible();
   await expect(content.getByRole("heading", { name: "Conclusion", level: 2 })).toBeVisible();
@@ -217,7 +217,7 @@ test("strips inline sponsored blocks and ad embeds from article HTML", async ({ 
 
 test("signing out leaves the reading view", async ({ page }) => {
   await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { ok: true } }));
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Sign out e2e-user" }).click();
   await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
   await expect(page.getByRole("article")).toHaveCount(0);

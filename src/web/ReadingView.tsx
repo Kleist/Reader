@@ -8,7 +8,14 @@ import {
   useState,
 } from "react";
 import { feedbackFor, type Gesture } from "../shared/feedback.ts";
-import { type ArticleCard, type ReaderClient, SignedOutError } from "../shared/reader.ts";
+import {
+  type ArticleCard,
+  type ArticleHeadline,
+  type ReaderClient,
+  SignedOutError,
+} from "../shared/reader.ts";
+import { ArticleRow, type RowSwipeLabels } from "./ArticleRow.tsx";
+import type { SwipeGesture } from "./gestures.ts";
 import { VersionLink } from "./PreviewBanner.tsx";
 import { type Flying, QueueCard } from "./QueueCard.tsx";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
@@ -26,7 +33,17 @@ type Props = {
   active?: boolean;
   /** Shared outbox ref so other views can wait for in-flight feedback/undo writes. */
   outbox?: RefObject<Promise<void>>;
+  /** The article opened from the list, or null to show the list. */
+  selectedId: number | null;
+  /** Opens an article from the list. */
+  onOpen: (articleId: number) => void;
+  /** Shows another article in place of the open one, or the list when null. */
+  onAdvance: (articleId: number | null) => void;
+  /** Back from the open article to the list. */
+  onClose: () => void;
 };
+
+const QUEUE_ROW_LABELS: RowSwipeLabels = { right: "Like", left: "Nope" };
 
 /** Ask the server for more articles when this few are left, so the queue never runs dry. */
 const REFILL_AT = 3;
@@ -50,7 +67,10 @@ function describe(gesture: Gesture): string {
   return feedback.readLater ? "Liked and saved for later" : "Read and liked";
 }
 
-/** The triage view: one article at a time, every gesture sent as feedback. */
+/**
+ * The triage view: the queue as a list, best first. An opened article is
+ * rated with a gesture, which moves on to the next one in the list.
+ */
 export function ReadingView({
   client,
   account,
@@ -58,8 +78,20 @@ export function ReadingView({
   menuButton,
   active = true,
   outbox: sharedOutbox,
+  selectedId,
+  onOpen,
+  onAdvance,
+  onClose,
 }: Props) {
   const [queue, setQueue] = useState<ArticleCard[] | null>(null);
+  const queueRef = useRef(queue);
+  queueRef.current = queue;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
+  const rowButtons = useRef(new Map<number, HTMLButtonElement>());
+  const backButtonRef = useRef<HTMLButtonElement>(null);
+  const lastOpenedId = useRef<number | null>(null);
+  const prevShowCard = useRef(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const rated = useRef(new Set<number>());
@@ -113,6 +145,17 @@ export function ReadingView({
       // Each article is rated once, even if a swipe and a scroll race.
       if (rated.current.has(article.id)) return;
       rated.current.add(article.id);
+      // The article the card moved on to, if it was open; undefined if it was rated from the list.
+      let advancedTo: number | null | undefined;
+      if (selectedIdRef.current === article.id) {
+        // Move on to the article after it in the list, or back to the list after the last.
+        const list = queueRef.current ?? [];
+        const index = list.findIndex((a) => a.id === article.id);
+        const next = list.slice(index + 1).find((a) => !rated.current.has(a.id));
+        advancedTo = next?.id ?? null;
+        selectedIdRef.current = advancedTo;
+        onAdvance(advancedTo);
+      }
       setQueue((q) => q?.filter((a) => a.id !== article.id) ?? null);
       setAnnouncement(`${describe(gesture)}: ${article.title}`);
       const rating: Rating = { article };
@@ -127,11 +170,20 @@ export function ReadingView({
           setCanUndo(history.current.length > 0);
           rated.current.delete(article.id);
           setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
+          // Still on the article it moved on to: go back to this one. Elsewhere, leave the owner be.
+          if (
+            advancedTo !== undefined &&
+            advancedTo !== null &&
+            selectedIdRef.current === advancedTo
+          ) {
+            selectedIdRef.current = article.id;
+            onAdvance(article.id);
+          }
         },
       );
       setCanUndo(true);
     },
-    [client, send],
+    [client, send, onAdvance],
   );
 
   /** Takes back the latest rating of this visit; repeat to go further back. */
@@ -148,11 +200,16 @@ export function ReadingView({
     const { article } = rating;
     rated.current.delete(article.id);
     setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
+    // With an article open, show the one brought back; in the list it is back on top.
+    if (selectedIdRef.current !== null) {
+      selectedIdRef.current = article.id;
+      onAdvance(article.id);
+    }
     setAnnouncement(`Undone: ${article.title}`);
     send(() => client.undoFeedback({ articleId: article.id })).catch((cause: unknown) => {
       setProblem(problemFrom(cause, `Could not undo your rating of “${article.title}”.`));
     });
-  }, [client, send]);
+  }, [client, send, onAdvance]);
 
   // A layout effect, like QueueCard's shortcuts, so keys work as soon as the view shows.
   useLayoutEffect(() => {
@@ -172,7 +229,52 @@ export function ReadingView({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [active, helpOpen, undo]);
 
-  const current = queue?.[0];
+  const selectedIndex =
+    selectedId === null ? -1 : (queue?.findIndex((a) => a.id === selectedId) ?? -1);
+  const current = selectedIndex >= 0 ? queue?.[selectedIndex] : undefined;
+  const showCard = current !== undefined;
+
+  // An entry naming an article that has left the queue (reload, Forward): show the list.
+  useEffect(() => {
+    if (queue !== null && selectedId !== null && selectedIndex === -1) onAdvance(null);
+  }, [queue, selectedId, selectedIndex, onAdvance]);
+
+  useEffect(() => {
+    if (showCard && !prevShowCard.current) {
+      backButtonRef.current?.focus();
+    } else if (!showCard && prevShowCard.current && lastOpenedId.current !== null) {
+      rowButtons.current.get(lastOpenedId.current)?.focus();
+    }
+    prevShowCard.current = showCard;
+  }, [showCard]);
+
+  useEffect(() => {
+    if (!active || !showCard) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key !== "Escape" || e.defaultPrevented || isForOtherUse(e.target)) return;
+      e.preventDefault();
+      onClose();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [active, showCard, onClose]);
+
+  const openRow = useCallback(
+    (article: ArticleHeadline) => {
+      lastOpenedId.current = article.id;
+      setProblem(null);
+      onOpen(article.id);
+    },
+    [onOpen],
+  );
+
+  const swipeRow = useCallback(
+    (headline: ArticleHeadline, swipe: SwipeGesture) => {
+      const article = queueRef.current?.find((a) => a.id === headline.id);
+      if (article) rate(article, swipe);
+    },
+    [rate],
+  );
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
@@ -180,10 +282,24 @@ export function ReadingView({
       <header className="flex items-center justify-between border-b border-gray-800 px-4 py-2">
         <div className="flex items-center gap-2">
           {menuButton}
-          <div className="flex items-baseline gap-2">
-            <h1 className="text-lg font-semibold">Reader</h1>
-            <VersionLink />
-          </div>
+          {showCard ? (
+            <>
+              <h1 className="sr-only">Reader</h1>
+              <button
+                ref={backButtonRef}
+                type="button"
+                onClick={onClose}
+                className="rounded-md px-2 py-1 text-sm font-medium text-gray-200 hover:bg-gray-800 hover:text-white"
+              >
+                <span aria-hidden="true">←</span> Queue
+              </button>
+            </>
+          ) : (
+            <div className="flex items-baseline gap-2">
+              <h1 className="text-lg font-semibold">Reader</h1>
+              <VersionLink />
+            </div>
+          )}
         </div>
         <div className="flex items-center gap-4">
           {queue && <span className="text-sm text-gray-400">{queue.length} left</span>}
@@ -228,19 +344,41 @@ export function ReadingView({
         <QueueCard
           key={current.id}
           article={current}
-          next={queue?.[1]}
+          next={queue?.[selectedIndex + 1]}
           onRate={(gesture) => rate(current, gesture)}
           flying={flying}
           active={active}
         />
       ) : (
-        <main className="relative flex-1 overflow-hidden">
+        <main className="flex-1 overflow-y-auto overscroll-contain">
           {queue === null ? (
             !problem && <p className="p-6 text-center text-gray-400">Loading…</p>
-          ) : (
+          ) : queue.length === 0 ? (
             <div className="flex h-full flex-col items-center justify-center p-6 text-center">
               <h2 className="text-xl font-semibold">All caught up</h2>
               <p className="mt-2 text-gray-400">No more articles in the queue.</p>
+            </div>
+          ) : (
+            <div className="mx-auto max-w-2xl px-4 py-6">
+              <h2 className="text-xl font-semibold text-gray-50">Queue</h2>
+              <p className="mt-1 text-xs text-gray-400">
+                Swipe right to like and save for later, or left if you don't like it.
+              </p>
+              <ul className="mt-4 divide-y divide-gray-800 border-t border-gray-800">
+                {queue.map((article) => (
+                  <ArticleRow
+                    key={article.id}
+                    article={article}
+                    swipeLabels={QUEUE_ROW_LABELS}
+                    onOpen={openRow}
+                    onSwipe={swipeRow}
+                    buttonRef={(el) => {
+                      if (el) rowButtons.current.set(article.id, el);
+                      else rowButtons.current.delete(article.id);
+                    }}
+                  />
+                ))}
+              </ul>
             </div>
           )}
         </main>

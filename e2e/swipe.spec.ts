@@ -1,6 +1,6 @@
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
 import { dragCard } from "./support/drag.ts";
-import { expect, test } from "./support/signedIn.ts";
+import { expect, openFirstArticle, test } from "./support/signedIn.ts";
 
 const [first, second, third] = syntheticArticles;
 if (!first || !second || !third) throw new Error("Need three synthetic articles");
@@ -8,7 +8,7 @@ if (!first || !second || !third) throw new Error("Need three synthetic articles"
 const heading = (name: string) => ({ name, level: 2 });
 
 test("swiping right likes the article", async ({ page, hasTouch }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await dragCard(page, hasTouch, { dx: 180 });
   await expect(page.getByRole("heading", heading(second.title))).toBeVisible();
@@ -16,7 +16,7 @@ test("swiping right likes the article", async ({ page, hasTouch }) => {
 });
 
 test("swiping left dislikes the article", async ({ page, hasTouch }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await dragCard(page, hasTouch, { dx: -180 });
   await expect(page.getByRole("heading", heading(second.title))).toBeVisible();
@@ -26,7 +26,7 @@ test("swiping left dislikes the article", async ({ page, hasTouch }) => {
 });
 
 test("a short, slow drag snaps the card back", async ({ page, hasTouch }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await dragCard(page, hasTouch, { dx: 80, holdMs: 200 });
   await expect(page.getByRole("article")).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
@@ -35,7 +35,7 @@ test("a short, slow drag snaps the card back", async ({ page, hasTouch }) => {
 });
 
 test("a mostly vertical drag is not a swipe", async ({ page, hasTouch }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await dragCard(page, hasTouch, { dx: 30, dy: -300 });
   if (hasTouch) {
@@ -50,7 +50,7 @@ test("a mostly vertical drag is not a swipe", async ({ page, hasTouch }) => {
 
 test("reduced motion swipes without animating", async ({ page, hasTouch }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await dragCard(page, hasTouch, { dx: 80, holdMs: 200 });
   await expect(page.getByRole("article")).toHaveCSS("transition-duration", "0s");
@@ -59,7 +59,7 @@ test("reduced motion swipes without animating", async ({ page, hasTouch }) => {
 });
 
 test("a fast drag that pauses before release snaps the card back", async ({ page, hasTouch }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   // 80px in about 50ms is a fling, unless the finger stops before lifting.
   await dragCard(page, hasTouch, { dx: 80, steps: 3, holdMs: 300 });
@@ -71,7 +71,7 @@ test("dragging sideways on a wide code block scrolls it instead of swiping", asy
   page,
   hasTouch,
 }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   for (let left = syntheticArticles.length; left > syntheticArticles.length - 3; left--) {
     await expect(page.getByText(`${left} left`)).toBeVisible();
     await page.getByRole("button", { name: "Don't like" }).click();
@@ -91,7 +91,7 @@ test("swiping still works when an element inside the article overflows sideways"
   page,
   hasTouch,
 }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   // Simulate a wide un-wrapped element (e.g. a math equation or table) overflowing the scroller.
   await page
