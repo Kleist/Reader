@@ -27,6 +27,7 @@ import {
 } from "./gestures.ts";
 import { VersionLink } from "./PreviewBanner.tsx";
 import { type CardLabels, type Flying, QueueCard } from "./QueueCard.tsx";
+import { RatingBadge } from "./RatingBadge.tsx";
 import { isForOtherUse } from "./shortcuts.ts";
 
 type Props = {
@@ -241,6 +242,11 @@ function ReadingListRow({ article, onOpen, onSwipe, buttonRef }: RowProps) {
               </>
             )}
           </span>
+          {(article.rating !== null || article.score !== null) && (
+            <span className="mt-1.5 block">
+              <RatingBadge rating={article.rating} score={article.score} />
+            </span>
+          )}
         </button>
       </article>
     </li>

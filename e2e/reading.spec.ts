@@ -17,6 +17,12 @@ test("shows one article at a time with its source", async ({ page }) => {
   await expect(page.getByText(`${syntheticArticles.length} left`)).toBeVisible();
 });
 
+test("shows the model's predicted score on the article", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", articleHeading(0))).toBeVisible();
+  await expect(page.getByRole("article").getByTestId("score")).toHaveText("92% match");
+});
+
 test("the buttons rate the article and advance", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Like", exact: true }).click();

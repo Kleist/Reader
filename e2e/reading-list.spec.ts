@@ -37,6 +37,8 @@ test("burger menu navigates between Queue and Reading list", async ({ page }) =>
   await expect(item).toHaveCount(1);
   await expect(item).toContainText(first.title);
   await expect(item).toContainText(first.sourceTitle);
+  await expect(item.getByTestId("rating")).toHaveText("Liked");
+  await expect(item.getByTestId("score")).toHaveText("92% match");
 
   // Queue shortcuts stay paused while viewing the reading list.
   await page.keyboard.press("l");

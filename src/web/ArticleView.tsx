@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ArticleCard } from "../shared/reader.ts";
+import { RatingBadge } from "./RatingBadge.tsx";
 import { sanitizeArticleHtml } from "./sanitize.ts";
 import { isImageUrl, webUrl } from "./url.ts";
 
@@ -42,6 +43,11 @@ export function ArticleView({ article }: { article: ArticleCard }) {
           {article.author && date && " · "}
           {date && <time dateTime={article.publishedAt ?? undefined}>{date}</time>}
         </p>
+        {(article.rating !== null || article.score !== null) && (
+          <p className="mt-2">
+            <RatingBadge rating={article.rating} score={article.score} />
+          </p>
+        )}
       </header>
       {article.contentHtml ? (
         <div
