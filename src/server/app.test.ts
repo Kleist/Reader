@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
+import type { Executor } from "../db/client.ts";
 import { logsResponseSchema } from "../shared/logs.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
@@ -63,5 +64,24 @@ describe("app", () => {
     expect(body.entries.map((e) => e.message)).toEqual([
       "rank: 3 likes and 1 dislikes with embeddings; need 5 of each",
     ]);
+  });
+
+  it("logs a failing API request so the Logs view shows it", async () => {
+    const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+    const logs = createLogBuffer(quiet);
+    // A database that fails every query, as when Neon is unreachable.
+    const failing = new Proxy(
+      {},
+      {
+        get: () => () => {
+          throw new Error("boom");
+        },
+      },
+    ) as Executor;
+    const app = createApp({ auth, logs, db: failing });
+    const res = await app.request("/api/queue", { headers: { cookie: await sessionCookie() } });
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({ error: "Internal error" });
+    expect(logs.entries()[0]?.message).toContain("GET /api/queue failed: Error: boom");
   });
 });

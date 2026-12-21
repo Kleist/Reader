@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { except } from "hono/combine";
 import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
 import type { Executor } from "../db/client.ts";
 import { authRoutes, type FetchFn, requireSession, type SignedInEnv } from "./auth.ts";
 import type { AuthConfig } from "./env.ts";
@@ -21,6 +22,13 @@ export function createApp(config: AppConfig) {
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api/auth", authRoutes(config.auth, config.fetch ?? fetch));
   const { logs } = config;
+  // Without this, Hono prints a failing request to the console only, and the Logs view never sees it.
+  app.onError((error, c) => {
+    // Deliberate refusals (such as the CSRF guard's 403) keep their own response.
+    if (error instanceof HTTPException) return error.getResponse();
+    (logs?.log ?? console).error(`${c.req.method} ${c.req.path} failed:`, error);
+    return c.json({ error: "Internal error" }, 500);
+  });
   if (logs) app.get("/api/logs", (c) => c.json({ entries: logs.entries() }));
   if (config.db) {
     app.route("/api", queueRoutes(config.db));
