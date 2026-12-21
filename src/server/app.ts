@@ -4,11 +4,12 @@ import { csrf } from "hono/csrf";
 import type { Executor } from "../db/client.ts";
 import { authRoutes, type FetchFn, requireSession, type SignedInEnv } from "./auth.ts";
 import type { AuthConfig } from "./env.ts";
+import type { LogBuffer } from "./logBuffer.ts";
 import { queueRoutes } from "./queue.ts";
 import { sourcesRoutes } from "./sources.ts";
 
 /** Without `db` the app still serves login and health, but not the reading queue. */
-export type AppConfig = { auth: AuthConfig; fetch?: FetchFn; db?: Executor };
+export type AppConfig = { auth: AuthConfig; fetch?: FetchFn; db?: Executor; logs?: LogBuffer };
 
 export function createApp(config: AppConfig) {
   const app = new Hono<SignedInEnv>();
@@ -19,6 +20,8 @@ export function createApp(config: AppConfig) {
   app.use("/api/*", except(["/api/health", "/api/auth/*"], requireSession(config.auth)));
   app.get("/api/health", (c) => c.json({ ok: true }));
   app.route("/api/auth", authRoutes(config.auth, config.fetch ?? fetch));
+  const { logs } = config;
+  if (logs) app.get("/api/logs", (c) => c.json({ entries: logs.entries() }));
   if (config.db) {
     app.route("/api", queueRoutes(config.db));
     app.route("/api", sourcesRoutes(config.db));
