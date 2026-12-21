@@ -88,6 +88,8 @@ function actionForGesture(gesture: Gesture): { gesture: Gesture; label: string }
     case "swipeRight":
     case "scrolledToEnd":
       return { gesture: "scrolledToEnd", label: "Marked as read" };
+    case "love":
+      return { gesture: "love", label: "Loved" };
   }
 }
 

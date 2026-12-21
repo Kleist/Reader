@@ -1,0 +1,1 @@
+ALTER TYPE "public"."gesture" ADD VALUE 'love' BEFORE 'undo';

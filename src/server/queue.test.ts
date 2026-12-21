@@ -155,10 +155,12 @@ describe.runIf(url)("reading queue", () => {
       const liked = await addArticle(tx, source, "liked", null);
       const disliked = await addArticle(tx, source, "disliked", null);
       const read = await addArticle(tx, source, "read", null);
+      const loved = await addArticle(tx, source, "loved", null);
 
       expect(await recordFeedback(tx, { articleId: liked, gesture: "swipeRight" })).toBe(true);
       expect(await recordFeedback(tx, { articleId: disliked, gesture: "swipeLeft" })).toBe(true);
       expect(await recordFeedback(tx, { articleId: read, gesture: "scrolledToEnd" })).toBe(true);
+      expect(await recordFeedback(tx, { articleId: loved, gesture: "love" })).toBe(true);
 
       const events = await tx
         .select({
@@ -169,10 +171,11 @@ describe.runIf(url)("reading queue", () => {
         .from(feedbackEvents)
         .innerJoin(articles, eq(articles.id, feedbackEvents.articleId))
         .where(eq(articles.sourceId, source));
-      expect(events).toHaveLength(3);
+      expect(events).toHaveLength(4);
       expect(events).toContainEqual({ articleId: liked, gesture: "swipeRight", label: 1 });
       expect(events).toContainEqual({ articleId: disliked, gesture: "swipeLeft", label: -1 });
       expect(events).toContainEqual({ articleId: read, gesture: "scrolledToEnd", label: 1 });
+      expect(events).toContainEqual({ articleId: loved, gesture: "love", label: 1 });
 
       const rows = await tx
         .select({ id: articles.id, readAt: articles.readAt, readLater: articles.readLater })
@@ -183,6 +186,8 @@ describe.runIf(url)("reading queue", () => {
       expect(byId.get(disliked)?.readAt).toBeInstanceOf(Date);
       expect(byId.get(read)).toMatchObject({ readLater: false });
       expect(byId.get(read)?.readAt).toBeInstanceOf(Date);
+      expect(byId.get(loved)).toMatchObject({ readLater: false });
+      expect(byId.get(loved)?.readAt).toBeInstanceOf(Date);
     });
   });
 

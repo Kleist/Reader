@@ -11,6 +11,7 @@ the triage view: every gesture is a training signal.
 | Swipe right       | Like, and save for later           |
 | Swipe left        | Don't like; removed from the queue |
 | Pull past the end | Mark read, and like                |
+| Love it           | Mark read, and like: the very best |
 
 Reaching the end of an article is not enough to mark it read: you keep
 pulling past it (finger, wheel or keys) until a meter fills, so a fling

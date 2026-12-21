@@ -13,4 +13,8 @@ describe("feedbackFor", () => {
   it("scrolling to the end marks the article read and liked", () => {
     expect(feedbackFor("scrolledToEnd")).toEqual({ label: 1, readLater: false, markRead: true });
   });
+
+  it("love marks the article read and liked", () => {
+    expect(feedbackFor("love")).toEqual({ label: 1, readLater: false, markRead: true });
+  });
 });
