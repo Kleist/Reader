@@ -18,7 +18,14 @@ import {
 } from "../shared/reader.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
-import { loadArticle, loadQueue, loadReadingList, recordFeedback, undoFeedback } from "./queue.ts";
+import {
+  loadArticle,
+  loadHistory,
+  loadQueue,
+  loadReadingList,
+  recordFeedback,
+  undoFeedback,
+} from "./queue.ts";
 import { startSession } from "./session.ts";
 
 const url = process.env.DATABASE_URL;
@@ -359,6 +366,77 @@ describe.runIf(url)("reading queue", () => {
       const list = await loadReadingList(tx);
       const mine = list.filter((a) => a.sourceTitle === "reading-list-actions").map((a) => a.id);
       expect(mine).toEqual([kept]);
+    });
+  });
+
+  it("lists rated articles with their latest rating, most recently rated first", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "history");
+      const now = Date.now();
+      const loved = await addArticle(tx, source, "loved", new Date(now));
+      const disliked = await addArticle(tx, source, "disliked", new Date(now));
+      const undone = await addArticle(tx, source, "undone", new Date(now));
+      const unrated = await addArticle(tx, source, "unrated", new Date(now));
+      await recordFeedback(tx, { articleId: loved, gesture: "swipeRight" });
+      await recordFeedback(tx, { articleId: disliked, gesture: "swipeLeft" });
+      await recordFeedback(tx, { articleId: undone, gesture: "swipeRight" });
+      await undoFeedback(tx, { articleId: undone });
+      await recordFeedback(tx, { articleId: loved, gesture: "love" });
+
+      const mine = (list: { sourceTitle: string; id: number; rating: string | null }[]) =>
+        list.filter((a) => a.sourceTitle === "history").map((a) => [a.id, a.rating]);
+      expect(mine(await loadHistory(tx))).toEqual([
+        [loved, "love"],
+        [disliked, "swipeLeft"],
+      ]);
+      expect(mine(await loadHistory(tx, { loved: true }))).toEqual([[loved, "love"]]);
+      expect((await loadArticle(tx, disliked))?.rating).toBe("swipeLeft");
+      expect((await loadArticle(tx, unrated))?.rating).toBeNull();
+      expect((await loadQueue(tx)).find((a) => a.id === undone)?.rating).toBeNull();
+    });
+  });
+
+  it("scores articles with the model's predicted chance of a like", async () => {
+    await inRollback(db, async (tx) => {
+      await tx.delete(preferenceModels);
+      const source = await addSource(tx, "scores");
+      const embedded = await addArticle(tx, source, "embedded", new Date("2099-02-01T00:00:00Z"));
+      const plain = await addArticle(tx, source, "plain", new Date("2099-02-01T00:00:00Z"));
+      expect((await loadArticle(tx, embedded))?.score).toBeNull();
+
+      const embedding = Array.from({ length: EMBEDDING_DIMENSIONS }, (_, j) => (j === 0 ? 1 : 0));
+      await tx.insert(articleEmbeddings).values({ articleId: embedded, model: "fake", embedding });
+      await tx.insert(preferenceModels).values({
+        lastFeedbackEventId: 0,
+        exampleCount: 10,
+        ratedEmbeddedCount: 10,
+        embeddingModel: "fake",
+        weights: Array.from({ length: EMBEDDING_DIMENSIONS }, (_, j) => (j === 0 ? 2 : 0)),
+        bias: -1,
+        sourceBias: {},
+      });
+
+      const queue = await loadQueue(tx);
+      expect(queue.find((a) => a.id === embedded)?.score).toBeCloseTo(1 / (1 + Math.exp(-1)));
+      expect(queue.find((a) => a.id === plain)?.score).toBeNull();
+    });
+  });
+
+  it("serves the history and loved articles over the API when signed in", async () => {
+    const cookie = await sessionCookie();
+    await inRollback(db, async (tx) => {
+      const app = createApp({ auth, db: tx });
+      const source = await addSource(tx, "api-history");
+      const id = await addArticle(tx, source, "loved", new Date("2099-01-01T00:00:00Z"));
+      await recordFeedback(tx, { articleId: id, gesture: "love" });
+
+      for (const path of ["/api/history", "/api/loved"]) {
+        const res = await app.request(path, { headers: { cookie } });
+        expect(res.status).toBe(200);
+        const body = readingListResponseSchema.parse(await res.json());
+        expect(body.articles.find((a) => a.id === id)?.rating).toBe("love");
+      }
+      expect((await app.request("/api/history")).status).toBe(401);
     });
   });
 
