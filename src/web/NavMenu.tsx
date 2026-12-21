@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
-
-export type View = "queue" | "reading-list";
+import type { View } from "./navigation.ts";
 
 const navItems: readonly { view: View; label: string }[] = [
   { view: "queue", label: "Queue" },

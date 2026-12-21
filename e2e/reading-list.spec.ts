@@ -262,6 +262,36 @@ test("clicking a reading list article opens its card and supports back, Escape, 
   await expect(firstRowButton).toBeFocused();
 });
 
+test("the browser's Back returns from an article to the list, then to the previous view", async ({
+  page,
+}) => {
+  await saveAndOpenReadingList(page, 2);
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await expect(page.getByText("2 saved")).toBeVisible();
+
+  // Rating an opened article moves to the next one in place: Back still returns to the list.
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await page.getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await expect(page.getByText("1 saved")).toBeVisible();
+
+  // Rating the last article returns to the list without leaving an extra entry behind.
+  await page.getByRole("button", { name: new RegExp(second.title) }).click();
+  await page.getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.getByText("Nothing saved yet")).toBeVisible();
+
+  // Back again leaves the reading list for the view that was open before it.
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeHidden();
+  await expect(page.getByRole("heading", { name: third.title, level: 2 })).toBeVisible();
+});
+
 test("swiping an opened reading list card advances to the next article and returns to list after the last", async ({
   page,
   hasTouch,

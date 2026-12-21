@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
-import { MenuButton, NavMenu, type View } from "./NavMenu.tsx";
+import { MenuButton, NavMenu } from "./NavMenu.tsx";
+import { useNavigation } from "./navigation.ts";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
 import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
@@ -30,8 +31,8 @@ async function fetchMe(): Promise<Auth> {
 
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
-  const [view, setView] = useState<View>("queue");
-  const [readingListReset, setReadingListReset] = useState(0);
+  const { nav, selectView, openArticle, replaceArticle, closeArticle } = useNavigation();
+  const { view } = nav;
   const [menuOpen, setMenuOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   // Shared so the reading list waits for any in-flight feedback/undo before fetching.
@@ -82,17 +83,17 @@ export function App() {
             menuButton={menuButton}
             account={account}
             active={!sourcesOpen}
-            resetSignal={readingListReset}
+            selectedId={nav.articleId}
+            onOpen={openArticle}
+            onAdvance={replaceArticle}
+            onClose={closeArticle}
             outbox={outbox}
           />
         )}
         <NavMenu
           open={menuOpen}
           view={view}
-          onSelect={(next) => {
-            setView(next);
-            if (next === "reading-list") setReadingListReset((n) => n + 1);
-          }}
+          onSelect={selectView}
           onOpenSources={() => setSourcesOpen(true)}
           onClose={() => setMenuOpen(false)}
         />

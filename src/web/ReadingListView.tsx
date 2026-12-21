@@ -21,18 +21,19 @@ type Props = {
   menuButton?: ReactNode;
   /** Whether keyboard shortcuts are active (false while a dialog covers this view). */
   active?: boolean;
-  /** Incrementing this returns from an opened article card back to the reading list. */
-  resetSignal?: number;
+  /** The article opened from the list, or null to show the list. */
+  selectedId: number | null;
+  /** Opens an article from the list. */
+  onOpen: (articleId: number) => void;
+  /** Shows another article in place of the open one, or the list when null. */
+  onAdvance: (articleId: number | null) => void;
+  /** Back from the open article to the list. */
+  onClose: () => void;
   /** Pending feedback/undo writes to settle before fetching the reading list. */
   outbox?: RefObject<Promise<void>>;
 };
 
 type Problem = { message: string; signIn?: boolean };
-
-type ListState = {
-  articles: ArticleHeadline[] | null;
-  selectedId: number | null;
-};
 
 const READING_LIST_ROW_LABELS: RowSwipeLabels = { right: "Read", left: "Not interesting" };
 const READING_LIST_LABELS: CardLabels = {
@@ -69,25 +70,28 @@ export function ReadingListView({
   banner,
   menuButton,
   active = true,
-  resetSignal,
+  selectedId,
+  onOpen,
+  onAdvance,
+  onClose,
   outbox,
 }: Props) {
-  const [listState, setListState] = useState<ListState>({ articles: null, selectedId: null });
+  const [articles, setArticles] = useState<ArticleHeadline[] | null>(null);
   const [cards, setCards] = useState<ReadonlyMap<number, ArticleCard>>(() => new Map());
   const [problem, setProblem] = useState<Problem | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const mounted = useRef(true);
   const inflight = useRef<Map<number, Promise<ArticleCard>>>(new Map());
   const flying = useRef<Flying | null>(null);
-  const listStateRef = useRef<ListState>(listState);
-  listStateRef.current = listState;
+  const articlesRef = useRef(articles);
+  articlesRef.current = articles;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
   const pendingRates = useRef(new Set<number>());
   const rowButtons = useRef(new Map<number, HTMLButtonElement>());
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const lastOpenedId = useRef<number | null>(null);
   const prevShowCard = useRef(false);
-
-  const { articles, selectedId } = listState;
 
   useEffect(() => {
     mounted.current = true;
@@ -96,9 +100,7 @@ export function ReadingListView({
       .then(() => client.fetchReadingList())
       .then(
         (rows) => {
-          if (mounted.current) {
-            setListState((current) => ({ ...current, articles: rows }));
-          }
+          if (mounted.current) setArticles(rows);
         },
         (cause: unknown) => {
           if (mounted.current) setProblem(problemFrom(cause, "Could not load your reading list."));
@@ -155,44 +157,42 @@ export function ReadingListView({
     prevShowCard.current = showCard;
   }, [showCard]);
 
+  // An entry naming an article that has left the list (reload, Forward): show the list.
   useEffect(() => {
-    if (selectedId === null || cards.has(selectedId)) return;
+    if (articles !== null && selectedId !== null && selectedIndex === -1) onAdvance(null);
+  }, [articles, selectedId, selectedIndex, onAdvance]);
+
+  useEffect(() => {
+    if (selectedId === null || selectedIndex === -1 || cards.has(selectedId)) return;
     let cancelled = false;
     loadArticle(selectedId).catch((cause: unknown) => {
       if (cancelled || !mounted.current) return;
       setProblem(problemFrom(cause, "Could not load that article."));
-      setListState((current) =>
-        current.selectedId === selectedId ? { ...current, selectedId: null } : current,
-      );
+      if (selectedIdRef.current === selectedId) onClose();
     });
     return () => {
       cancelled = true;
     };
-  }, [selectedId, cards, loadArticle]);
+  }, [selectedId, selectedIndex, cards, loadArticle, onClose]);
 
   useEffect(() => {
     if (nextId === null || cards.has(nextId)) return;
     loadArticle(nextId).catch(() => {});
   }, [nextId, cards, loadArticle]);
 
-  useEffect(() => {
-    if (resetSignal === undefined) return;
-    setProblem(null);
-    setListState((current) =>
-      current.selectedId === null ? current : { ...current, selectedId: null },
-    );
-  }, [resetSignal]);
-
-  const openCard = useCallback((article: ArticleHeadline) => {
-    lastOpenedId.current = article.id;
-    setProblem(null);
-    setListState((current) => ({ ...current, selectedId: article.id }));
-  }, []);
+  const openCard = useCallback(
+    (article: ArticleHeadline) => {
+      lastOpenedId.current = article.id;
+      setProblem(null);
+      onOpen(article.id);
+    },
+    [onOpen],
+  );
 
   const closeCard = useCallback(() => {
     setProblem(null);
-    setListState((current) => ({ ...current, selectedId: null }));
-  }, []);
+    onClose();
+  }, [onClose]);
 
   useEffect(() => {
     if (!active || !showCard) return;
@@ -207,30 +207,21 @@ export function ReadingListView({
 
   const handleRate = useCallback(
     (article: ArticleHeadline, gesture: Gesture) => {
-      const currentState = listStateRef.current;
-      if (!currentState.articles || pendingRates.current.has(article.id)) return;
-      const index = currentState.articles.findIndex((a) => a.id === article.id);
+      const current = articlesRef.current;
+      if (!current || pendingRates.current.has(article.id)) return;
+      const index = current.findIndex((a) => a.id === article.id);
       if (index === -1) return;
 
       const { gesture: mappedGesture, label } = actionForGesture(gesture);
       pendingRates.current.add(article.id);
-      const remaining = currentState.articles.filter((a) => a.id !== article.id);
-      const nextSelected =
-        currentState.selectedId === article.id
-          ? (remaining[index]?.id ?? null)
-          : currentState.selectedId;
-      listStateRef.current = { articles: remaining, selectedId: nextSelected };
-      setListState((current) => {
-        if (!current.articles) return current;
-        const currentIndex = current.articles.findIndex((a) => a.id === article.id);
-        if (currentIndex === -1) return current;
-        const nextArticles = current.articles.filter((a) => a.id !== article.id);
-        const updatedSelected =
-          current.selectedId === article.id
-            ? (nextArticles[currentIndex]?.id ?? null)
-            : current.selectedId;
-        return { articles: nextArticles, selectedId: updatedSelected };
-      });
+      const remaining = current.filter((a) => a.id !== article.id);
+      articlesRef.current = remaining;
+      setArticles(remaining);
+      if (selectedIdRef.current === article.id) {
+        const nextSelected = remaining[index]?.id ?? null;
+        selectedIdRef.current = nextSelected;
+        onAdvance(nextSelected);
+      }
       setProblem(null);
       setAnnouncement(`${label}: ${article.title}`);
 
@@ -241,14 +232,12 @@ export function ReadingListView({
           if (!mounted.current) return;
           setProblem(problemFrom(cause, "Could not update that article."));
           setAnnouncement("");
-          setListState((current) => {
-            if (!current.articles || current.articles.some((a) => a.id === article.id)) {
-              return current;
-            }
-            const restored = [...current.articles];
+          setArticles((list) => {
+            if (!list || list.some((a) => a.id === article.id)) return list;
+            const restored = [...list];
             const at = index >= 0 && index <= restored.length ? index : 0;
             restored.splice(at, 0, article);
-            return { ...current, articles: restored };
+            return restored;
           });
         })
         .finally(() => {
@@ -256,7 +245,7 @@ export function ReadingListView({
         });
       if (outbox) outbox.current = next;
     },
-    [client, outbox],
+    [client, outbox, onAdvance],
   );
 
   return (
