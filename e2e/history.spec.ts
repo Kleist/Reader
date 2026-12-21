@@ -34,6 +34,7 @@ test("History lists every rating and Loved only the loved articles", async ({ pa
   await expect(page.getByRole("heading", { name: "Loved", level: 2 })).toBeVisible();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText(first.title);
+  await expect(rows.first().getByTestId("rating")).toHaveText("♥ Loved");
 
   // Back goes through the menu views in the order they were opened.
   await page.goBack();

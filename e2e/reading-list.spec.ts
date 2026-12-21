@@ -199,6 +199,8 @@ test("clicking a reading list article opens its card and supports back, Escape, 
   await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
   const content = page.getByRole("article").getByTestId("article-content");
   await expect(content).toBeVisible();
+  await expect(page.getByRole("article").getByTestId("score")).toHaveText("92% match");
+  await expect(page.getByRole("article").getByTestId("rating")).toHaveCount(0);
 
   const link = page.getByRole("link", { name: first.title });
   await expect(link).toHaveAttribute("target", "_blank");
