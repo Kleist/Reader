@@ -33,6 +33,26 @@ test("the buttons rate the article and advance", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText(`Disliked: ${title(1)}`);
 });
 
+test("love it rates the article as loved and advances", async ({ page }) => {
+  const sent: unknown[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/feedback")) sent.push(request.postDataJSON());
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Love it" }).click();
+  await expect(page.getByRole("heading", articleHeading(1))).toBeVisible();
+  await expect(page.getByRole("status")).toHaveText(`Loved: ${title(0)}`);
+  await page.keyboard.press("Shift+L");
+  await expect(page.getByRole("heading", articleHeading(2))).toBeVisible();
+  // The second request can still be on its way when the next article shows.
+  await expect
+    .poll(() => sent)
+    .toEqual([
+      { articleId: syntheticArticles[0]?.id, gesture: "love" },
+      { articleId: syntheticArticles[1]?.id, gesture: "love" },
+    ]);
+});
+
 test("shows an empty state when the queue is done", async ({ page }) => {
   await page.goto("/");
   for (let left = syntheticArticles.length; left > 0; left--) {

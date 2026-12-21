@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { type Feedback, feedbackFor, type Gesture } from "../shared/feedback.ts";
+import { feedbackFor, type Gesture } from "../shared/feedback.ts";
 import { type ArticleCard, type ReaderClient, SignedOutError } from "../shared/reader.ts";
 import { VersionLink } from "./PreviewBanner.tsx";
 import { type Flying, QueueCard } from "./QueueCard.tsx";
@@ -43,7 +43,9 @@ function problemFrom(cause: unknown, message: string): Problem {
     : { message };
 }
 
-function describe(feedback: Feedback): string {
+function describe(gesture: Gesture): string {
+  if (gesture === "love") return "Loved";
+  const feedback = feedbackFor(gesture);
   if (feedback.label === -1) return "Disliked";
   return feedback.readLater ? "Liked and saved for later" : "Read and liked";
 }
@@ -112,7 +114,7 @@ export function ReadingView({
       if (rated.current.has(article.id)) return;
       rated.current.add(article.id);
       setQueue((q) => q?.filter((a) => a.id !== article.id) ?? null);
-      setAnnouncement(`${describe(feedbackFor(gesture))}: ${article.title}`);
+      setAnnouncement(`${describe(gesture)}: ${article.title}`);
       const rating: Rating = { article };
       history.current.push(rating);
       send(() => client.sendFeedback({ articleId: article.id, gesture })).catch(

@@ -22,6 +22,12 @@ describe("shortcutFor", () => {
     expect(press("h")).toEqual({ kind: "rate", gesture: "swipeLeft" });
   });
 
+  it("loves with Shift+L, and only with Shift", () => {
+    expect(press("L", { shiftKey: true })).toEqual({ kind: "love" });
+    expect(press("L")).toBeNull();
+    expect(ariaKeysFor("love")).toBe("Shift+L");
+  });
+
   it("scrolls a bit with j and k, and a page with space", () => {
     expect(press("j")).toEqual({ kind: "scroll", pages: 1 / 3 });
     expect(press("k")).toEqual({ kind: "scroll", pages: -1 / 3 });

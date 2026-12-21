@@ -155,6 +155,12 @@ export function QueueCard({
   }, [onRate]);
   const { pulled, nudge } = usePullToRead(scrollRef, readToEnd);
 
+  const love = useCallback(() => {
+    if (leaving.current) return;
+    leaving.current = true;
+    onRate("love");
+  }, [onRate]);
+
   // A card that leaves the screen mid-fling (e.g. on sign-out) must not rate afterwards.
   useEffect(
     () => () => {
@@ -170,10 +176,14 @@ export function QueueCard({
     function onKeyDown(e: KeyboardEvent) {
       if (e.defaultPrevented || isForOtherUse(e.target)) return;
       const shortcut = shortcutFor(e);
-      if (shortcut?.kind !== "rate" && shortcut?.kind !== "scroll") return;
+      if (shortcut?.kind !== "rate" && shortcut?.kind !== "scroll" && shortcut?.kind !== "love") {
+        return;
+      }
       e.preventDefault();
       if (shortcut.kind === "rate") {
         fling(shortcut.gesture);
+      } else if (shortcut.kind === "love") {
+        love();
       } else {
         const scroller = scrollRef.current;
         // At the end, scrolling further down pulls towards marking the article read.
@@ -187,7 +197,7 @@ export function QueueCard({
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [active, fling, reducedMotion, nudge]);
+  }, [active, fling, love, reducedMotion, nudge]);
 
   function onPointerDown(e: PointerEvent<HTMLElement>) {
     if (leaving.current || !e.isPrimary || e.button !== 0) return;
@@ -320,6 +330,14 @@ export function QueueCard({
             className="flex-1 rounded-full border border-gray-700 px-5 py-2 font-medium text-gray-200 hover:bg-gray-800 md:flex-none"
           >
             {labels.leftButton}
+          </button>
+          <button
+            type="button"
+            aria-keyshortcuts={ariaKeysFor("love")}
+            onClick={love}
+            className="flex-1 rounded-full border border-pink-700 px-5 py-2 font-medium text-pink-300 hover:bg-pink-950 md:flex-none"
+          >
+            <span aria-hidden="true">♥ </span>Love it
           </button>
           <button
             type="button"
