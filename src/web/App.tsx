@@ -4,6 +4,7 @@ import { createHttpReaderClient } from "./httpReaderClient.ts";
 import { MenuButton, NavMenu } from "./NavMenu.tsx";
 import { useNavigation } from "./navigation.ts";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
+import { RatedListView } from "./RatedListView.tsx";
 import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
 import { SourcesDialog } from "./SourcesDialog.tsx";
@@ -90,6 +91,20 @@ export function App() {
             selectedId={nav.articleId}
             onOpen={openArticle}
             onAdvance={replaceArticle}
+            onClose={closeArticle}
+            outbox={outbox}
+          />
+        )}
+        {(view === "loved" || view === "history") && (
+          <RatedListView
+            key={view}
+            client={client}
+            loved={view === "loved"}
+            banner={<PreviewBanner />}
+            menuButton={menuButton}
+            active={!sourcesOpen}
+            selectedId={nav.articleId}
+            onOpen={openArticle}
             onClose={closeArticle}
             outbox={outbox}
           />

@@ -4,6 +4,8 @@ import type { View } from "./navigation.ts";
 const navItems: readonly { view: View; label: string }[] = [
   { view: "queue", label: "Queue" },
   { view: "reading-list", label: "Reading list" },
+  { view: "loved", label: "Loved" },
+  { view: "history", label: "History" },
 ];
 
 /** Burger button that opens the navigation menu. */

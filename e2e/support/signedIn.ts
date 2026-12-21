@@ -32,6 +32,12 @@ export const test = base.extend({
     await page.route("**/api/reading-list", async (route) =>
       route.fulfill({ json: { articles: await client.fetchReadingList() } }),
     );
+    await page.route("**/api/history", async (route) =>
+      route.fulfill({ json: { articles: await client.fetchHistory() } }),
+    );
+    await page.route("**/api/loved", async (route) =>
+      route.fulfill({ json: { articles: await client.fetchHistory({ loved: true }) } }),
+    );
     await page.route("**/api/feedback", async (route) => {
       await client.sendFeedback(route.request().postDataJSON());
       await route.fulfill({ status: 204 });

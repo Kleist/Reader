@@ -33,9 +33,10 @@ export type RowSwipeLabels = { right: string; left: string };
 type RowProps = {
   article: ArticleHeadline;
   onOpen: (article: ArticleHeadline) => void;
-  onSwipe: (article: ArticleHeadline, swipe: SwipeGesture) => void;
+  /** Rates the article with a swipe; rows without it can't be swiped. */
+  onSwipe?: (article: ArticleHeadline, swipe: SwipeGesture) => void;
   buttonRef?: (el: HTMLButtonElement | null) => void;
-  swipeLabels: RowSwipeLabels;
+  swipeLabels?: RowSwipeLabels;
 };
 
 /** One headline in a list: tap to open, swipe sideways to rate. */
@@ -52,7 +53,7 @@ export function ArticleRow({ article, onOpen, onSwipe, buttonRef, swipeLabels }:
 
   const fling = useCallback(
     (swipe: SwipeGesture) => {
-      if (leaving.current) return;
+      if (!onSwipe || leaving.current) return;
       leaving.current = true;
       if (reducedMotion) {
         onSwipe(article, swipe);
@@ -70,7 +71,7 @@ export function ArticleRow({ article, onOpen, onSwipe, buttonRef, swipeLabels }:
   useEffect(() => () => window.clearTimeout(flingTimer.current), []);
 
   function onPointerDown(e: PointerEvent<HTMLElement>) {
-    if (leaving.current || !e.isPrimary || e.button !== 0) return;
+    if (!onSwipe || leaving.current || !e.isPrimary || e.button !== 0) return;
     draggedAway.current = false;
     drag.current = {
       pointerId: e.pointerId,
@@ -137,7 +138,7 @@ export function ArticleRow({ article, onOpen, onSwipe, buttonRef, swipeLabels }:
         }`}
         style={{ opacity: dx === 0 ? 0 : Math.max(0.25, progress) }}
       >
-        {dx > 0 ? swipeLabels.right : swipeLabels.left}
+        {dx > 0 ? swipeLabels?.right : swipeLabels?.left}
       </div>
       <article
         aria-label={article.title}
