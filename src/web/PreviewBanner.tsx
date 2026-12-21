@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { currentCommit, currentPreview } from "./preview.ts";
+import { currentCommit, currentPreview, previewLabel } from "./preview.ts";
 
-/** Compact banner shown on PR preview deployments so the owner knows which PR is running. */
+/** Compact banner on PR preview deployments, so the owner knows which PR and commit is running. */
 export function PreviewBanner() {
   useEffect(() => {
     if (currentPreview) {
@@ -11,7 +11,7 @@ export function PreviewBanner() {
 
   if (!currentPreview) return null;
 
-  const label = `Preview: PR #${currentPreview.number} — ${currentPreview.title}`;
+  const label = previewLabel(currentPreview, currentCommit);
   return (
     <div
       role="status"

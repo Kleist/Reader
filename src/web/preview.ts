@@ -30,5 +30,14 @@ export function commitInfo(env: Record<string, string | boolean | undefined>): C
   return { sha, shortSha: sha.slice(0, 7), url: `${REPO_URL}/commit/${sha}` };
 }
 
+/**
+ * The preview banner's text. The short SHA comes before the title, so a long
+ * title can't truncate away which exact commit is running.
+ */
+export function previewLabel(preview: PreviewInfo, commit: CommitInfo | null): string {
+  const at = commit ? ` @ ${commit.shortSha}` : "";
+  return `Preview: PR #${preview.number}${at} — ${preview.title}`;
+}
+
 export const currentPreview = previewInfo(import.meta.env);
 export const currentCommit = commitInfo(import.meta.env);

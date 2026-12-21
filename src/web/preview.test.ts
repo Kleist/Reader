@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commitInfo, previewInfo } from "./preview.ts";
+import { commitInfo, previewInfo, previewLabel } from "./preview.ts";
 
 describe("previewInfo", () => {
   it("returns trimmed PR number and title when both are set", () => {
@@ -40,5 +40,18 @@ describe("commitInfo", () => {
     expect(commitInfo({ VITE_COMMIT_SHA: "" })).toBeNull();
     expect(commitInfo({ VITE_COMMIT_SHA: "abc123" })).toBeNull();
     expect(commitInfo({ VITE_COMMIT_SHA: "not-a-sha" })).toBeNull();
+  });
+});
+
+describe("previewLabel", () => {
+  const preview = { number: "29", title: "Queue as a list" };
+
+  it("shows the short SHA before the title, so truncation keeps it", () => {
+    const commit = commitInfo({ VITE_COMMIT_SHA: "aecee3d77ea453f1eec7e47df5527a36644bb90d" });
+    expect(previewLabel(preview, commit)).toBe("Preview: PR #29 @ aecee3d — Queue as a list");
+  });
+
+  it("leaves the SHA out when the commit is unknown", () => {
+    expect(previewLabel(preview, null)).toBe("Preview: PR #29 — Queue as a list");
   });
 });
