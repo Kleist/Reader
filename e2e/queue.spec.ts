@@ -111,3 +111,11 @@ test("an entry for an article that has left the queue shows the list, and Back s
   await page.goBack();
   await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
 });
+
+test("says when an article has no score yet", async ({ page }) => {
+  await page.goto("/");
+  const unscored = syntheticArticles.find((article) => article.score === null);
+  if (!unscored) throw new Error("Need an unscored synthetic article");
+  const row = page.getByRole("listitem").filter({ hasText: unscored.title });
+  await expect(row.getByTestId("score")).toHaveText("No score yet");
+});

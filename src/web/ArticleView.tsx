@@ -51,11 +51,9 @@ export function ArticleView({
           {article.author && date && " · "}
           {date && <time dateTime={article.publishedAt ?? undefined}>{date}</time>}
         </p>
-        {(rating !== null || article.score !== null) && (
-          <p className="mt-2">
-            <RatingBadge rating={rating} score={article.score} />
-          </p>
-        )}
+        <p className="mt-2">
+          <RatingBadge rating={rating} score={article.score} />
+        </p>
       </header>
       {article.contentHtml ? (
         <div

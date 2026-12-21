@@ -191,11 +191,9 @@ export function ArticleRow({
               </>
             )}
           </span>
-          {(rating !== null || article.score !== null) && (
-            <span className="mt-1.5 block">
-              <RatingBadge rating={rating} score={article.score} />
-            </span>
-          )}
+          <span className="mt-1.5 block">
+            <RatingBadge rating={rating} score={article.score} />
+          </span>
         </button>
       </article>
     </li>
