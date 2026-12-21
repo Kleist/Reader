@@ -43,3 +43,32 @@ test("the Logs view offers to sign in again when the session is gone", async ({ 
   await expect(page.getByRole("alert")).toContainText("You have been signed out.");
   await expect(page.getByRole("link", { name: "Sign in again" })).toBeVisible();
 });
+
+test("Refresh keeps the lines on screen until the new ones arrive", async ({ page }) => {
+  let calls = 0;
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("**/api/logs", async (route) => {
+    calls++;
+    if (calls > 1) await held;
+    const entries = [
+      { id: calls, at: "2026-12-21T07:00:00Z", level: "info", message: `run ${calls}` },
+    ];
+    await route.fulfill({ json: { entries } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menu" }).click();
+  await page
+    .getByRole("dialog", { name: "Navigation" })
+    .getByRole("button", { name: "Logs" })
+    .click();
+  await expect(page.getByRole("listitem")).toContainText("run 1");
+
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeDisabled();
+  await expect(page.getByRole("listitem")).toContainText("run 1");
+  release();
+  await expect(page.getByRole("listitem")).toContainText("run 2");
+});
