@@ -1,13 +1,13 @@
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
-import { dragCard } from "./support/drag.ts";
-import { expect, test } from "./support/signedIn.ts";
+import { dragCard, dragRow } from "./support/drag.ts";
+import { expect, openFirstArticle, test } from "./support/signedIn.ts";
 
 const [first, second, third] = syntheticArticles;
 if (!first || !second || !third) throw new Error("Need three synthetic articles");
 
 test("burger menu navigates between Queue and Reading list", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
 
   // Open menu and confirm shortcuts don't fire behind it.
@@ -37,19 +37,23 @@ test("burger menu navigates between Queue and Reading list", async ({ page }) =>
   await expect(item).toHaveCount(1);
   await expect(item).toContainText(first.title);
   await expect(item).toContainText(first.sourceTitle);
+  // Being on the reading list already says it was liked: only the predicted score shows.
+  await expect(item.getByTestId("rating")).toHaveCount(0);
+  await expect(item.getByTestId("score")).toHaveText("92% match");
 
   // Queue shortcuts stay paused while viewing the reading list.
   await page.keyboard.press("l");
 
-  // Switch back to Queue; state and Undo are preserved.
+  // Switch back to Queue, which shows its list; state and Undo are preserved.
   await page.getByRole("button", { name: "Menu" }).click();
   await menu.getByRole("button", { name: "Queue" }).click();
-  await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Queue", level: 2 })).toBeVisible();
+  await expect(page.getByRole("listitem").first()).toContainText(second.title);
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
 });
 
 test("shows an empty state when no articles are saved for later", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Menu" }).click();
   await page
     .getByRole("dialog", { name: "Navigation" })
@@ -64,7 +68,7 @@ test("shows reading list headlines in the order returned by the API", async ({ p
   await page.route("**/api/reading-list", (route) =>
     route.fulfill({ json: { articles: ordered } }),
   );
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Menu" }).click();
   await page
     .getByRole("dialog", { name: "Navigation" })
@@ -81,7 +85,7 @@ test("offers to sign in again when the reading list session is gone", async ({ p
   await page.route("**/api/reading-list", (route) =>
     route.fulfill({ status: 401, json: { error: "Not signed in" } }),
   );
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Menu" }).click();
   await page
     .getByRole("dialog", { name: "Navigation" })
@@ -94,33 +98,6 @@ test("offers to sign in again when the reading list session is gone", async ({ p
   );
 });
 
-async function dragRow(page: Page, hasTouch: boolean, row: Locator, dx: number, steps = 12) {
-  const box = await row.boundingBox();
-  if (!box) throw new Error("Row is not visible");
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  const at = (i: number) => ({ x: x + (dx * i) / steps, y });
-
-  if (hasTouch) {
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0)] });
-    for (let i = 1; i <= steps; i++) {
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at(i)] });
-      await page.waitForTimeout(16);
-    }
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await cdp.detach();
-  } else {
-    await page.mouse.move(x, y);
-    await page.mouse.down();
-    for (let i = 1; i <= steps; i++) {
-      await page.mouse.move(at(i).x, at(i).y);
-      await page.waitForTimeout(16);
-    }
-    await page.mouse.up();
-  }
-}
-
 test("swiping right marks a saved article as read and left as not interesting", async ({
   page,
   hasTouch,
@@ -132,7 +109,7 @@ test("swiping right marks a saved article as read and left as not interesting", 
     }
   });
 
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Like", exact: true }).click();
   await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
   await page.getByRole("button", { name: "Like", exact: true }).click();
@@ -177,7 +154,7 @@ test("restores a swiped reading list article when saving feedback fails", async 
   page,
   hasTouch,
 }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await page.getByRole("button", { name: "Like", exact: true }).click();
   await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
 
@@ -197,7 +174,7 @@ test("restores a swiped reading list article when saving feedback fails", async 
 });
 
 async function saveAndOpenReadingList(page: Page, count: number) {
-  await page.goto("/");
+  await openFirstArticle(page);
   for (let i = 0; i < count; i++) {
     const next = syntheticArticles[i + 1];
     await page.getByRole("button", { name: "Like", exact: true }).click();
@@ -222,6 +199,8 @@ test("clicking a reading list article opens its card and supports back, Escape, 
   await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
   const content = page.getByRole("article").getByTestId("article-content");
   await expect(content).toBeVisible();
+  await expect(page.getByRole("article").getByTestId("score")).toHaveText("92% match");
+  await expect(page.getByRole("article").getByTestId("rating")).toHaveCount(0);
 
   const link = page.getByRole("link", { name: first.title });
   await expect(link).toHaveAttribute("target", "_blank");
@@ -258,6 +237,36 @@ test("clicking a reading list article opens its card and supports back, Escape, 
   await backButton.click();
   await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
   await expect(firstRowButton).toBeFocused();
+});
+
+test("the browser's Back returns from an article to the list, then to the previous view", async ({
+  page,
+}) => {
+  await saveAndOpenReadingList(page, 2);
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await expect(page.getByRole("heading", { name: first.title, level: 2 })).toBeVisible();
+
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await expect(page.getByText("2 saved")).toBeVisible();
+
+  // Rating an opened article moves to the next one in place: Back still returns to the list.
+  await page.getByRole("button", { name: new RegExp(first.title) }).click();
+  await page.getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.getByRole("heading", { name: second.title, level: 2 })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeVisible();
+  await expect(page.getByText("1 saved")).toBeVisible();
+
+  // Rating the last article returns to the list without leaving an extra entry behind.
+  await page.getByRole("button", { name: new RegExp(second.title) }).click();
+  await page.getByRole("button", { name: "Mark as read" }).click();
+  await expect(page.getByText("Nothing saved yet")).toBeVisible();
+
+  // Back again leaves the reading list for the view that was open before it.
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "Reading list", level: 2 })).toBeHidden();
+  await expect(page.getByRole("heading", { name: third.title, level: 2 })).toBeVisible();
 });
 
 test("swiping an opened reading list card advances to the next article and returns to list after the last", async ({

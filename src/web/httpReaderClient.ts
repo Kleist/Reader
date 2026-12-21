@@ -29,6 +29,13 @@ export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(u
       if (!res.ok) throw new Error(`GET /api/reading-list failed: ${res.status}`);
       return readingListResponseSchema.parse(await res.json()).articles;
     },
+    async fetchHistory({ loved = false } = {}) {
+      const path = loved ? "/api/loved" : "/api/history";
+      const res = await fetchFn(path);
+      if (res.status === 401) throw new SignedOutError();
+      if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);
+      return readingListResponseSchema.parse(await res.json()).articles;
+    },
     async sendFeedback(request) {
       const res = await fetchFn("/api/feedback", {
         method: "POST",

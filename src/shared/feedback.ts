@@ -4,7 +4,7 @@
  * The mapping is a product decision (see docs/ARCHITECTURE.md), kept in one
  * place so the UI and the server agree on what each gesture means.
  */
-export const gestures = ["swipeLeft", "swipeRight", "scrolledToEnd"] as const;
+export const gestures = ["swipeLeft", "swipeRight", "scrolledToEnd", "love"] as const;
 export type Gesture = (typeof gestures)[number];
 
 export type Feedback = {
@@ -18,6 +18,9 @@ const feedbackByGesture: Record<Gesture, Feedback> = {
   swipeRight: { label: 1, readLater: true, markRead: false },
   swipeLeft: { label: -1, readLater: false, markRead: true },
   scrolledToEnd: { label: 1, readLater: false, markRead: true },
+  // A like the owner gives to the very best articles. Kept as its own gesture
+  // so the log can tell it apart (and training can weigh it more later).
+  love: { label: 1, readLater: false, markRead: true },
 };
 
 export function feedbackFor(gesture: Gesture): Feedback {

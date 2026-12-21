@@ -3,6 +3,7 @@ import type { SwipeGesture } from "./gestures.ts";
 /** What a desktop keyboard shortcut in the reading view does. */
 export type Shortcut =
   | { kind: "rate"; gesture: SwipeGesture }
+  | { kind: "love" }
   | { kind: "scroll"; pages: number }
   | { kind: "undo" }
   | { kind: "help" };
@@ -31,6 +32,11 @@ export const shortcutList: readonly ShortcutEntry[] = [
     keys: [{ key: "ArrowLeft" }, { key: "h" }],
     description: "Don't like",
     action: { kind: "rate", gesture: "swipeLeft" },
+  },
+  {
+    keys: [{ key: "L", shift: true }],
+    description: "Love it: the very best",
+    action: { kind: "love" },
   },
   {
     keys: [{ key: "j" }],
@@ -81,9 +87,11 @@ export function shortcutFor(event: Key): Shortcut | null {
 }
 
 /** The keys that trigger a gesture, as `aria-keyshortcuts` wants them. */
-export function ariaKeysFor(gesture: SwipeGesture): string {
-  const entry = shortcutList.find(
-    ({ action }) => action.kind === "rate" && action.gesture === gesture,
+export function ariaKeysFor(gesture: SwipeGesture | "love"): string {
+  const entry = shortcutList.find(({ action }) =>
+    gesture === "love"
+      ? action.kind === "love"
+      : action.kind === "rate" && action.gesture === gesture,
   );
   return (entry?.keys ?? [])
     .map(({ key, shift }) => (shift ? `Shift+${ariaKey(key)}` : ariaKey(key)))

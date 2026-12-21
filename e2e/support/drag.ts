@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 type Point = { x: number; y: number };
 type Drag = { dx: number; dy?: number; steps?: number; holdMs?: number; from?: Point };
@@ -62,4 +62,32 @@ export async function touchPath(
     touchPoints: [],
   });
   await cdp.detach();
+}
+
+/** Drags a list row sideways by `dx`, like a finger (touch devices) or a mouse. */
+export async function dragRow(page: Page, hasTouch: boolean, row: Locator, dx: number, steps = 12) {
+  const box = await row.boundingBox();
+  if (!box) throw new Error("Row is not visible");
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  const at = (i: number) => ({ x: x + (dx * i) / steps, y });
+
+  if (hasTouch) {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [at(0)] });
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [at(i)] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await cdp.detach();
+  } else {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    for (let i = 1; i <= steps; i++) {
+      await page.mouse.move(at(i).x, at(i).y);
+      await page.waitForTimeout(16);
+    }
+    await page.mouse.up();
+  }
 }

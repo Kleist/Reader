@@ -1,4 +1,4 @@
-import { test as base } from "@playwright/test";
+import { test as base, type Page } from "@playwright/test";
 import { createMemoryReaderClient } from "../../src/shared/reader.ts";
 import { syntheticArticles } from "../../src/web/syntheticArticles.ts";
 
@@ -32,6 +32,12 @@ export const test = base.extend({
     await page.route("**/api/reading-list", async (route) =>
       route.fulfill({ json: { articles: await client.fetchReadingList() } }),
     );
+    await page.route("**/api/history", async (route) =>
+      route.fulfill({ json: { articles: await client.fetchHistory() } }),
+    );
+    await page.route("**/api/loved", async (route) =>
+      route.fulfill({ json: { articles: await client.fetchHistory({ loved: true }) } }),
+    );
     await page.route("**/api/feedback", async (route) => {
       await client.sendFeedback(route.request().postDataJSON());
       await route.fulfill({ status: 204 });
@@ -43,3 +49,9 @@ export const test = base.extend({
     await use(page);
   },
 });
+
+/** Opens the app and the first article in the queue list, as the reading tests start. */
+export async function openFirstArticle(page: Page) {
+  await page.goto("/");
+  await page.getByRole("listitem").first().getByRole("button").first().click();
+}

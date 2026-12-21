@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { feedbackFor, gestures } from "./feedback.ts";
+import { feedbackFor, type Gesture, gestures } from "./feedback.ts";
 
 /**
  * The headline fields shared between the reading queue and the reading list.
@@ -12,6 +12,14 @@ export const articleHeadlineSchema = z.object({
   author: z.string().nullable(),
   url: z.string().nullable(),
   publishedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** The owner's latest rating, or null while unrated (never rated, or undone). */
+  rating: z.enum(gestures).nullable(),
+  /**
+   * The preference model's predicted chance (0 to 1) that the owner likes it.
+   * Null before there is a model, or while the article has no embedding the
+   * model can use.
+   */
+  score: z.number().min(0).max(1).nullable(),
 });
 export type ArticleHeadline = z.infer<typeof articleHeadlineSchema>;
 
@@ -31,7 +39,10 @@ export const articleResponseSchema = z.object({ article: articleCardSchema });
 /** Body of GET /api/queue. */
 export const queueResponseSchema = z.object({ articles: z.array(articleCardSchema) });
 
-/** Body of GET /api/reading-list. */
+/** The most articles one GET /api/history or /api/loved response carries. */
+export const HISTORY_LIMIT = 500;
+
+/** Body of GET /api/reading-list, /api/history and /api/loved. */
 export const readingListResponseSchema = z.object({ articles: z.array(articleHeadlineSchema) });
 
 /** Body of POST /api/feedback. */
@@ -61,6 +72,8 @@ export interface ReaderClient {
   fetchQueue(): Promise<ArticleCard[]>;
   /** All articles marked for read later, most likely interesting first. */
   fetchReadingList(): Promise<ArticleHeadline[]>;
+  /** Rated articles, most recently rated first; only loved ones if `loved`. */
+  fetchHistory(options?: { loved?: boolean }): Promise<ArticleHeadline[]>;
   sendFeedback(request: FeedbackRequest): Promise<void>;
   /** Cancels the article's latest rating, which puts it back in the queue. */
   undoFeedback(request: UndoRequest): Promise<void>;
@@ -73,8 +86,13 @@ export interface ReaderClient {
 export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
   const sent: FeedbackRequest[] = [];
   const undone: UndoRequest[] = [];
-  const rated = new Set<number>();
+  const ratings = new Map<number, Gesture>();
   const readLater = new Set<number>();
+  const withRating = (article: ArticleCard): ArticleCard => ({
+    ...article,
+    rating: ratings.get(article.id) ?? null,
+  });
+  const headline = ({ contentHtml: _, ...rest }: ArticleCard): ArticleHeadline => rest;
   const known = (articleId: number) => {
     if (!articles.some((article) => article.id === articleId)) {
       throw new Error(`Unknown article ${articleId}`);
@@ -84,20 +102,32 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
     async fetchArticle(articleId) {
       const article = articles.find((item) => item.id === articleId);
       if (!article) throw new Error(`Unknown article ${articleId}`);
-      return article;
+      return withRating(article);
     },
     async fetchQueue() {
-      return articles.filter((article) => !rated.has(article.id));
+      return articles.filter((article) => !ratings.has(article.id));
     },
     async fetchReadingList() {
       return articles
         .filter((article) => readLater.has(article.id))
-        .map(({ contentHtml: _, ...headline }) => headline);
+        .map((article) => headline(withRating(article)));
+    },
+    async fetchHistory(options = {}) {
+      const ids = [...ratings.entries()]
+        .filter(([, gesture]) => !options.loved || gesture === "love")
+        .map(([id]) => id)
+        .reverse();
+      return ids.flatMap((id) => {
+        const article = articles.find((item) => item.id === id);
+        return article ? [headline(withRating(article))] : [];
+      });
     },
     async sendFeedback(request) {
       known(request.articleId);
       sent.push(request);
-      rated.add(request.articleId);
+      // Re-inserted, so the map keeps the order in which articles were last rated.
+      ratings.delete(request.articleId);
+      ratings.set(request.articleId, request.gesture);
       const feedback = feedbackFor(request.gesture);
       if (feedback.readLater) {
         readLater.add(request.articleId);
@@ -108,7 +138,7 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
     async undoFeedback(request) {
       known(request.articleId);
       undone.push(request);
-      rated.delete(request.articleId);
+      ratings.delete(request.articleId);
       readLater.delete(request.articleId);
     },
   };

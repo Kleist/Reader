@@ -1,5 +1,5 @@
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
-import { expect, test } from "./support/signedIn.ts";
+import { expect, openFirstArticle, test } from "./support/signedIn.ts";
 
 const [first, second, third] = syntheticArticles;
 if (!first || !second || !third) throw new Error("Need three synthetic articles");
@@ -8,7 +8,7 @@ const heading = (name: string) => ({ name, level: 2 });
 const total = syntheticArticles.length;
 
 test("Undo brings the last rated article back, also after a reload", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   const undo = page.getByRole("button", { name: "Undo" });
   await expect(undo).toHaveCount(0);
@@ -29,7 +29,7 @@ test("Undo brings the last rated article back, also after a reload", async ({ pa
 
 test("u steps back through several ratings, newest first", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await page.keyboard.press("l");
   await expect(page.getByRole("heading", heading(second.title))).toBeVisible();
@@ -54,7 +54,7 @@ test("u steps back through several ratings, newest first", async ({ page }) => {
 test("undo during a swipe's animation calls the card back unsent", async ({ page }) => {
   const posts: string[] = [];
   page.on("request", (r) => r.method() === "POST" && posts.push(new URL(r.url()).pathname));
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await page.keyboard.press("l");
   await page.keyboard.press("u");
@@ -82,7 +82,7 @@ test("a failed rating that was undone and redone leaves the new rating alone", a
     }
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   const failed = page.waitForResponse(
     (r) => r.url().endsWith("/api/feedback") && r.status() === 500,
@@ -112,7 +112,7 @@ test("a rating given right after an undo reaches the server after it", async ({ 
     await route.fallback();
   });
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await page.keyboard.press("l");
   await expect(page.getByRole("heading", heading(second.title))).toBeVisible();

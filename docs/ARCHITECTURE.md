@@ -3,14 +3,18 @@
 ## Product
 
 A personal, Google Reader–style news reader. One user, the owner. Articles come
-from many sources and are shown one at a time, best first. The reading view is
-the triage view: every gesture is a training signal.
+from many sources and are listed best first; an opened article is the triage
+view, where every gesture is a training signal and moves on to the next one.
+Rows in a list can be swiped too. The view and the open article live in the
+browser history, so Back returns from an article to its list, and from one
+menu view to the one before.
 
 | Gesture           | Meaning                            |
 | ----------------- | ---------------------------------- |
 | Swipe right       | Like, and save for later           |
 | Swipe left        | Don't like; removed from the queue |
 | Pull past the end | Mark read, and like                |
+| Love it           | Mark read, and like: the very best |
 
 Reaching the end of an article is not enough to mark it read: you keep
 pulling past it (finger, wheel or keys) until a meter fills, so a fling
@@ -54,6 +58,9 @@ process fetches every enabled source, one at a time, every
 `FETCH_INTERVAL_MINUTES` (default 20) after the previous run ends, so runs
 never overlap and Neon can suspend in between. A failing source is logged with
 its id and skipped; only a successful fetch updates `last_fetched_at`.
+What the server logs (fetching, embedding, ranking) also stays in memory, the
+latest 1,000 lines, for the app's Logs view (`GET /api/logs`); it starts over
+on restart, and Fly's logs keep everything.
 Re-fetching inserts only new articles (unique on source and external id) and
 never changes stored ones, so read state survives. Every request sends a
 descriptive `User-Agent`: lore.kernel.org refuses requests without one. Feeds

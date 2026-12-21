@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import { syntheticArticles } from "../src/web/syntheticArticles.ts";
 import { dragCard, touchPath } from "./support/drag.ts";
-import { expect, test } from "./support/signedIn.ts";
+import { expect, openFirstArticle, test } from "./support/signedIn.ts";
 
 const [first, second, third] = syntheticArticles;
 if (!first || !second || !third) throw new Error("Need three synthetic articles");
@@ -18,7 +18,7 @@ async function scrollToEnd(page: Page) {
 const settle = (page: Page) => page.waitForTimeout(500);
 
 test("reaching the end alone does not mark the article read", async ({ page }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await scrollToEnd(page);
   await expect(page.getByText("Pull up past the end to mark as read")).toBeVisible();
@@ -31,7 +31,7 @@ test("pulling past the end by finger or mouse wheel marks the article read", asy
   page,
   hasTouch,
 }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   const box = await page.getByRole("article").boundingBox();
   if (!box) throw new Error("No article on screen");
@@ -64,7 +64,7 @@ test("pulling past the end by finger or mouse wheel marks the article read", asy
 
 test("j three times past the end marks the article read", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await scrollToEnd(page);
   await expect(page.getByText("Pull up past the end to mark as read")).toBeInViewport();
@@ -77,7 +77,7 @@ test("j three times past the end marks the article read", async ({ page }) => {
 
 test("space past the end of a short article marks it read", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   await page.keyboard.press("h");
   await expect(page.getByRole("heading", heading(second.title))).toBeVisible();
@@ -93,7 +93,7 @@ test("space past the end of a short article marks it read", async ({ page }) => 
 });
 
 test("accidents past the end don't mark the article read", async ({ page, hasTouch }) => {
-  await page.goto("/");
+  await openFirstArticle(page);
   await expect(page.getByRole("heading", heading(first.title))).toBeVisible();
   const box = await page.getByRole("article").boundingBox();
   if (!box) throw new Error("No article on screen");

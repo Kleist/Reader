@@ -1,12 +1,4 @@
-import {
-  type PointerEvent,
-  type ReactNode,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import type { Gesture } from "../shared/feedback.ts";
 import {
   type ArticleCard,
@@ -14,54 +6,34 @@ import {
   type ReaderClient,
   SignedOutError,
 } from "../shared/reader.ts";
-import { formatDate } from "./ArticleView.tsx";
-import {
-  type DragIntent,
-  dragIntent,
-  flingOffset,
-  type PointerSample,
-  releasedSwipe,
-  releaseVelocity,
-  type SwipeGesture,
-  swipeThreshold,
-} from "./gestures.ts";
+import { ArticleRow, type RowSwipeLabels } from "./ArticleRow.tsx";
 import { VersionLink } from "./PreviewBanner.tsx";
 import { type CardLabels, type Flying, QueueCard } from "./QueueCard.tsx";
 import { isForOtherUse } from "./shortcuts.ts";
 
 type Props = {
   client: ReaderClient;
-  /** Account controls, shown in the header. */
-  account: ReactNode;
   /** Optional banner rendered above the header, such as the PR preview indicator. */
   banner?: ReactNode;
   /** Burger menu button, shown in the header. */
   menuButton?: ReactNode;
   /** Whether keyboard shortcuts are active (false while a dialog covers this view). */
   active?: boolean;
-  /** Incrementing this returns from an opened article card back to the reading list. */
-  resetSignal?: number;
+  /** The article opened from the list, or null to show the list. */
+  selectedId: number | null;
+  /** Opens an article from the list. */
+  onOpen: (articleId: number) => void;
+  /** Shows another article in place of the open one, or the list when null. */
+  onAdvance: (articleId: number | null) => void;
+  /** Back from the open article to the list. */
+  onClose: () => void;
   /** Pending feedback/undo writes to settle before fetching the reading list. */
   outbox?: RefObject<Promise<void>>;
 };
 
 type Problem = { message: string; signIn?: boolean };
 
-type ListState = {
-  articles: ArticleHeadline[] | null;
-  selectedId: number | null;
-};
-
-type Drag = {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  intent: DragIntent;
-  samples: PointerSample[];
-};
-
-const FLING_MS = 200;
-
+const READING_LIST_ROW_LABELS: RowSwipeLabels = { right: "Read", left: "Not interesting" };
 const READING_LIST_LABELS: CardLabels = {
   rightStamp: "Read",
   leftStamp: "Not interesting",
@@ -69,10 +41,6 @@ const READING_LIST_LABELS: CardLabels = {
   leftButton: "Not interesting",
   showShortcutHint: false,
 };
-
-function prefersReducedMotion(): boolean {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-}
 
 function problemFrom(cause: unknown, fallback: string): Problem {
   console.error(cause);
@@ -88,189 +56,39 @@ function actionForGesture(gesture: Gesture): { gesture: Gesture; label: string }
     case "swipeRight":
     case "scrolledToEnd":
       return { gesture: "scrolledToEnd", label: "Marked as read" };
+    case "love":
+      return { gesture: "love", label: "Loved" };
   }
-}
-
-type RowProps = {
-  article: ArticleHeadline;
-  onOpen: (article: ArticleHeadline) => void;
-  onSwipe: (article: ArticleHeadline, swipe: SwipeGesture) => void;
-  buttonRef?: (el: HTMLButtonElement | null) => void;
-};
-
-function ReadingListRow({ article, onOpen, onSwipe, buttonRef }: RowProps) {
-  const rowRef = useRef<HTMLLIElement>(null);
-  const drag = useRef<Drag | null>(null);
-  const leaving = useRef(false);
-  const draggedAway = useRef(false);
-  const flingTimer = useRef<number | undefined>(undefined);
-  const [reducedMotion] = useState(prefersReducedMotion);
-  const [dx, setDx] = useState(0);
-  const [width, setWidth] = useState(() => window.innerWidth);
-  const [settling, setSettling] = useState(false);
-
-  const fling = useCallback(
-    (swipe: SwipeGesture) => {
-      if (leaving.current) return;
-      leaving.current = true;
-      if (reducedMotion) {
-        onSwipe(article, swipe);
-        return;
-      }
-      const rowWidth = rowRef.current?.clientWidth ?? window.innerWidth;
-      setWidth(rowWidth);
-      setSettling(true);
-      setDx(flingOffset(swipe, rowWidth));
-      flingTimer.current = window.setTimeout(() => onSwipe(article, swipe), FLING_MS);
-    },
-    [article, onSwipe, reducedMotion],
-  );
-
-  useEffect(() => () => window.clearTimeout(flingTimer.current), []);
-
-  function onPointerDown(e: PointerEvent<HTMLElement>) {
-    if (leaving.current || !e.isPrimary || e.button !== 0) return;
-    draggedAway.current = false;
-    drag.current = {
-      pointerId: e.pointerId,
-      startX: e.clientX,
-      startY: e.clientY,
-      intent: "undecided",
-      samples: [{ x: e.clientX, t: e.timeStamp }],
-    };
-  }
-
-  function onPointerMove(e: PointerEvent<HTMLElement>) {
-    const d = drag.current;
-    if (!d || d.pointerId !== e.pointerId) return;
-    const moveX = e.clientX - d.startX;
-    if (d.intent === "undecided") {
-      d.intent = dragIntent(moveX, e.clientY - d.startY);
-      if (d.intent === "horizontal") {
-        e.currentTarget.setPointerCapture(e.pointerId);
-        window.getSelection()?.removeAllRanges();
-        draggedAway.current = true;
-        setWidth(e.currentTarget.clientWidth);
-        setSettling(false);
-      }
-    }
-    if (d.intent !== "horizontal") return;
-    d.samples = [...d.samples.slice(-9), { x: e.clientX, t: e.timeStamp }];
-    setDx(moveX);
-  }
-
-  function onPointerUp(e: PointerEvent<HTMLElement>) {
-    const d = drag.current;
-    if (!d || d.pointerId !== e.pointerId) return;
-    drag.current = null;
-    if (d.intent !== "horizontal") return;
-    const samples = [...d.samples, { x: e.clientX, t: e.timeStamp }];
-    const swipe = releasedSwipe(e.clientX - d.startX, releaseVelocity(samples), width);
-    if (swipe) {
-      fling(swipe);
-    } else {
-      setSettling(true);
-      setDx(0);
-    }
-  }
-
-  function onPointerCancel(e: PointerEvent<HTMLElement>) {
-    if (drag.current?.pointerId !== e.pointerId) return;
-    drag.current = null;
-    if (leaving.current) return;
-    setSettling(true);
-    setDx(0);
-  }
-
-  const date = article.publishedAt ? formatDate(article.publishedAt) : null;
-  const progress = Math.min(1, Math.abs(dx) / swipeThreshold(width));
-
-  return (
-    <li ref={rowRef} className="relative overflow-hidden">
-      <div
-        aria-hidden
-        className={`pointer-events-none absolute inset-0 flex items-center px-4 text-sm font-semibold uppercase ${
-          dx > 0
-            ? "justify-start bg-emerald-950/90 text-emerald-300"
-            : "justify-end bg-rose-950/90 text-rose-300"
-        }`}
-        style={{ opacity: dx === 0 ? 0 : Math.max(0.25, progress) }}
-      >
-        {dx > 0 ? "Read" : "Not interesting"}
-      </div>
-      <article
-        aria-label={article.title}
-        className={`relative touch-pan-y bg-gray-900 py-3.5 ${dx !== 0 ? "select-none" : ""} ${
-          settling
-            ? "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
-            : ""
-        }`}
-        style={{ transform: `translateX(${dx}px)` }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerCancel}
-        onDragStart={(e) => e.preventDefault()}
-        onClickCapture={(e) => {
-          // A mouse swipe that ends over the row button must not also open it.
-          if (draggedAway.current) {
-            e.preventDefault();
-            e.stopPropagation();
-            draggedAway.current = false;
-          }
-        }}
-      >
-        <button
-          ref={buttonRef}
-          type="button"
-          onClick={() => onOpen(article)}
-          className="group block w-full cursor-pointer text-left"
-        >
-          <span className="block text-base leading-snug font-medium text-gray-100 group-hover:text-sky-300">
-            {article.title}
-          </span>
-          <span className="mt-1 block text-xs text-gray-400">
-            <span className="font-medium text-sky-400">{article.sourceTitle}</span>
-            {article.author && ` · ${article.author}`}
-            {date && (
-              <>
-                {" · "}
-                <time dateTime={article.publishedAt ?? undefined}>{date}</time>
-              </>
-            )}
-          </span>
-        </button>
-      </article>
-    </li>
-  );
 }
 
 /** Headlines of all articles marked for read later, most likely interesting first. */
 export function ReadingListView({
   client,
-  account,
   banner,
   menuButton,
   active = true,
-  resetSignal,
+  selectedId,
+  onOpen,
+  onAdvance,
+  onClose,
   outbox,
 }: Props) {
-  const [listState, setListState] = useState<ListState>({ articles: null, selectedId: null });
+  const [articles, setArticles] = useState<ArticleHeadline[] | null>(null);
   const [cards, setCards] = useState<ReadonlyMap<number, ArticleCard>>(() => new Map());
   const [problem, setProblem] = useState<Problem | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const mounted = useRef(true);
   const inflight = useRef<Map<number, Promise<ArticleCard>>>(new Map());
   const flying = useRef<Flying | null>(null);
-  const listStateRef = useRef<ListState>(listState);
-  listStateRef.current = listState;
+  const articlesRef = useRef(articles);
+  articlesRef.current = articles;
+  const selectedIdRef = useRef(selectedId);
+  selectedIdRef.current = selectedId;
   const pendingRates = useRef(new Set<number>());
   const rowButtons = useRef(new Map<number, HTMLButtonElement>());
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const lastOpenedId = useRef<number | null>(null);
   const prevShowCard = useRef(false);
-
-  const { articles, selectedId } = listState;
 
   useEffect(() => {
     mounted.current = true;
@@ -279,9 +97,7 @@ export function ReadingListView({
       .then(() => client.fetchReadingList())
       .then(
         (rows) => {
-          if (mounted.current) {
-            setListState((current) => ({ ...current, articles: rows }));
-          }
+          if (mounted.current) setArticles(rows);
         },
         (cause: unknown) => {
           if (mounted.current) setProblem(problemFrom(cause, "Could not load your reading list."));
@@ -338,44 +154,42 @@ export function ReadingListView({
     prevShowCard.current = showCard;
   }, [showCard]);
 
+  // An entry naming an article that has left the list (reload, Forward): show the list.
   useEffect(() => {
-    if (selectedId === null || cards.has(selectedId)) return;
+    if (articles !== null && selectedId !== null && selectedIndex === -1) onAdvance(null);
+  }, [articles, selectedId, selectedIndex, onAdvance]);
+
+  useEffect(() => {
+    if (selectedId === null || selectedIndex === -1 || cards.has(selectedId)) return;
     let cancelled = false;
     loadArticle(selectedId).catch((cause: unknown) => {
       if (cancelled || !mounted.current) return;
       setProblem(problemFrom(cause, "Could not load that article."));
-      setListState((current) =>
-        current.selectedId === selectedId ? { ...current, selectedId: null } : current,
-      );
+      if (selectedIdRef.current === selectedId) onClose();
     });
     return () => {
       cancelled = true;
     };
-  }, [selectedId, cards, loadArticle]);
+  }, [selectedId, selectedIndex, cards, loadArticle, onClose]);
 
   useEffect(() => {
     if (nextId === null || cards.has(nextId)) return;
     loadArticle(nextId).catch(() => {});
   }, [nextId, cards, loadArticle]);
 
-  useEffect(() => {
-    if (resetSignal === undefined) return;
-    setProblem(null);
-    setListState((current) =>
-      current.selectedId === null ? current : { ...current, selectedId: null },
-    );
-  }, [resetSignal]);
-
-  const openCard = useCallback((article: ArticleHeadline) => {
-    lastOpenedId.current = article.id;
-    setProblem(null);
-    setListState((current) => ({ ...current, selectedId: article.id }));
-  }, []);
+  const openCard = useCallback(
+    (article: ArticleHeadline) => {
+      lastOpenedId.current = article.id;
+      setProblem(null);
+      onOpen(article.id);
+    },
+    [onOpen],
+  );
 
   const closeCard = useCallback(() => {
     setProblem(null);
-    setListState((current) => ({ ...current, selectedId: null }));
-  }, []);
+    onClose();
+  }, [onClose]);
 
   useEffect(() => {
     if (!active || !showCard) return;
@@ -390,30 +204,21 @@ export function ReadingListView({
 
   const handleRate = useCallback(
     (article: ArticleHeadline, gesture: Gesture) => {
-      const currentState = listStateRef.current;
-      if (!currentState.articles || pendingRates.current.has(article.id)) return;
-      const index = currentState.articles.findIndex((a) => a.id === article.id);
+      const current = articlesRef.current;
+      if (!current || pendingRates.current.has(article.id)) return;
+      const index = current.findIndex((a) => a.id === article.id);
       if (index === -1) return;
 
       const { gesture: mappedGesture, label } = actionForGesture(gesture);
       pendingRates.current.add(article.id);
-      const remaining = currentState.articles.filter((a) => a.id !== article.id);
-      const nextSelected =
-        currentState.selectedId === article.id
-          ? (remaining[index]?.id ?? null)
-          : currentState.selectedId;
-      listStateRef.current = { articles: remaining, selectedId: nextSelected };
-      setListState((current) => {
-        if (!current.articles) return current;
-        const currentIndex = current.articles.findIndex((a) => a.id === article.id);
-        if (currentIndex === -1) return current;
-        const nextArticles = current.articles.filter((a) => a.id !== article.id);
-        const updatedSelected =
-          current.selectedId === article.id
-            ? (nextArticles[currentIndex]?.id ?? null)
-            : current.selectedId;
-        return { articles: nextArticles, selectedId: updatedSelected };
-      });
+      const remaining = current.filter((a) => a.id !== article.id);
+      articlesRef.current = remaining;
+      setArticles(remaining);
+      if (selectedIdRef.current === article.id) {
+        const nextSelected = remaining[index]?.id ?? null;
+        selectedIdRef.current = nextSelected;
+        onAdvance(nextSelected);
+      }
       setProblem(null);
       setAnnouncement(`${label}: ${article.title}`);
 
@@ -424,14 +229,12 @@ export function ReadingListView({
           if (!mounted.current) return;
           setProblem(problemFrom(cause, "Could not update that article."));
           setAnnouncement("");
-          setListState((current) => {
-            if (!current.articles || current.articles.some((a) => a.id === article.id)) {
-              return current;
-            }
-            const restored = [...current.articles];
+          setArticles((list) => {
+            if (!list || list.some((a) => a.id === article.id)) return list;
+            const restored = [...list];
             const at = index >= 0 && index <= restored.length ? index : 0;
             restored.splice(at, 0, article);
-            return { ...current, articles: restored };
+            return restored;
           });
         })
         .finally(() => {
@@ -439,7 +242,7 @@ export function ReadingListView({
         });
       if (outbox) outbox.current = next;
     },
-    [client, outbox],
+    [client, outbox, onAdvance],
   );
 
   return (
@@ -469,7 +272,6 @@ export function ReadingListView({
         </div>
         <div className="flex items-center gap-4">
           {articles && <span className="text-sm text-gray-400">{articles.length} saved</span>}
-          {account}
         </div>
       </header>
       {problem && (
@@ -523,8 +325,9 @@ export function ReadingListView({
             ) : (
               <ul className="mt-4 divide-y divide-gray-800 border-t border-gray-800">
                 {articles.map((article) => (
-                  <ReadingListRow
+                  <ArticleRow
                     key={article.id}
+                    swipeLabels={READING_LIST_ROW_LABELS}
                     article={article}
                     onOpen={openCard}
                     onSwipe={handleRate}

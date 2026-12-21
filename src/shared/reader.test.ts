@@ -9,6 +9,8 @@ function article(id: number): ArticleCard {
     author: null,
     url: null,
     publishedAt: null,
+    rating: null,
+    score: null,
     contentHtml: "<p>Text</p>",
   };
 }
@@ -71,5 +73,22 @@ describe("createMemoryReaderClient", () => {
     await client.sendFeedback({ articleId: 2, gesture: "swipeLeft" });
 
     expect((await client.fetchReadingList()).map((a) => a.id)).toEqual([3]);
+  });
+
+  it("lists rated articles, latest rating first, with their rating", async () => {
+    const { client } = createMemoryReaderClient([article(1), article(2), article(3)]);
+    await client.sendFeedback({ articleId: 1, gesture: "love" });
+    await client.sendFeedback({ articleId: 2, gesture: "swipeLeft" });
+    await client.sendFeedback({ articleId: 3, gesture: "swipeRight" });
+    await client.undoFeedback({ articleId: 3 });
+    await client.sendFeedback({ articleId: 1, gesture: "love" });
+
+    const history = await client.fetchHistory();
+    expect(history.map((a) => [a.id, a.rating])).toEqual([
+      [1, "love"],
+      [2, "swipeLeft"],
+    ]);
+    expect((await client.fetchHistory({ loved: true })).map((a) => a.id)).toEqual([1]);
+    expect((await client.fetchArticle(2)).rating).toBe("swipeLeft");
   });
 });

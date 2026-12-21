@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
-import { MenuButton, NavMenu, type View } from "./NavMenu.tsx";
+import { LogsView } from "./LogsView.tsx";
+import { MenuButton, NavMenu } from "./NavMenu.tsx";
+import { useNavigation } from "./navigation.ts";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
+import { RatedListView } from "./RatedListView.tsx";
 import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
 import { SourcesDialog } from "./SourcesDialog.tsx";
@@ -30,8 +33,8 @@ async function fetchMe(): Promise<Auth> {
 
 export function App() {
   const [auth, setAuth] = useState<Auth>({ state: "loading" });
-  const [view, setView] = useState<View>("queue");
-  const [readingListReset, setReadingListReset] = useState(0);
+  const { nav, selectView, openArticle, replaceArticle, closeArticle } = useNavigation();
+  const { view } = nav;
   const [menuOpen, setMenuOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   // Shared so the reading list waits for any in-flight feedback/undo before fetching.
@@ -70,9 +73,12 @@ export function App() {
             client={client}
             banner={<PreviewBanner />}
             menuButton={menuButton}
-            account={account}
             active={view === "queue" && !sourcesOpen}
             outbox={outbox}
+            selectedId={view === "queue" ? nav.articleId : null}
+            onOpen={openArticle}
+            onAdvance={replaceArticle}
+            onClose={closeArticle}
           />
         </div>
         {view === "reading-list" && (
@@ -80,21 +86,36 @@ export function App() {
             client={client}
             banner={<PreviewBanner />}
             menuButton={menuButton}
-            account={account}
             active={!sourcesOpen}
-            resetSignal={readingListReset}
+            selectedId={nav.articleId}
+            onOpen={openArticle}
+            onAdvance={replaceArticle}
+            onClose={closeArticle}
             outbox={outbox}
           />
         )}
+        {(view === "loved" || view === "history") && (
+          <RatedListView
+            key={view}
+            client={client}
+            loved={view === "loved"}
+            banner={<PreviewBanner />}
+            menuButton={menuButton}
+            active={!sourcesOpen}
+            selectedId={nav.articleId}
+            onOpen={openArticle}
+            onClose={closeArticle}
+            outbox={outbox}
+          />
+        )}
+        {view === "logs" && <LogsView banner={<PreviewBanner />} menuButton={menuButton} />}
         <NavMenu
           open={menuOpen}
           view={view}
-          onSelect={(next) => {
-            setView(next);
-            if (next === "reading-list") setReadingListReset((n) => n + 1);
-          }}
+          onSelect={selectView}
           onOpenSources={() => setSourcesOpen(true)}
           onClose={() => setMenuOpen(false)}
+          account={account}
         />
         <SourcesDialog open={sourcesOpen} onClose={() => setSourcesOpen(false)} />
       </>

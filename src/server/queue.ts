@@ -1,13 +1,14 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Executor } from "../db/client.ts";
 import { articleEmbeddings, articles, feedbackEvents, sources } from "../db/schema.ts";
-import { feedbackFor } from "../shared/feedback.ts";
+import { feedbackFor, type Gesture, gestures } from "../shared/feedback.ts";
 import {
   type ArticleCard,
   type ArticleHeadline,
   type FeedbackRequest,
   feedbackRequestSchema,
+  HISTORY_LIMIT,
   type UndoRequest,
   undoRequestSchema,
 } from "../shared/reader.ts";
@@ -36,22 +37,67 @@ export const SCORE_LIMIT = 4;
 type Model = Awaited<ReturnType<typeof latestModel>>;
 
 /**
- * SQL expression for an article's clamped preference score from `model`.
- * Before there is a model, and for articles not embedded yet (or embedded by
- * another embedding model than the one it was trained on), the score is 0.
+ * SQL expression for the model's logit for an article, or null before there is
+ * a model, and for articles not embedded yet (or embedded by another embedding
+ * model than the one it was trained on).
  */
-function preferenceScore(model: Model) {
+function modelLogit(model: Model) {
   // `<#>` is pgvector's negative inner product.
   return model
-    ? sql`case when ${articleEmbeddings.model} = ${model.embeddingModel}
-        then least(greatest(
-          -(${articleEmbeddings.embedding} <#> ${JSON.stringify(model.weights)}::vector)
-            + ${model.bias}::float8
-            + coalesce((${JSON.stringify(model.sourceBias)}::jsonb ->> ${articles.sourceId}::text)::float8, 0),
-          ${-SCORE_LIMIT}::float8), ${SCORE_LIMIT}::float8)
-        else 0 end`
-    : // Typed so Postgres never treats a bare `0` in ORDER BY as an ordinal column position.
-      sql`0::float8`;
+    ? sql<number | null>`case when ${articleEmbeddings.model} = ${model.embeddingModel}
+        then -(${articleEmbeddings.embedding} <#> ${JSON.stringify(model.weights)}::vector)
+          + ${model.bias}::float8
+          + coalesce((${JSON.stringify(model.sourceBias)}::jsonb ->> ${articles.sourceId}::text)::float8, 0)
+        end`
+    : sql<number | null>`null::float8`;
+}
+
+/** SQL expression for an article's clamped preference score from `model`; 0 when it has none. */
+function preferenceScore(model: Model) {
+  return sql`least(greatest(coalesce(${modelLogit(model)}, 0), ${-SCORE_LIMIT}::float8), ${SCORE_LIMIT}::float8)`;
+}
+
+/** The article's latest feedback event: a gesture, `undo`, or null when never rated. */
+const latestGesture = sql<string | null>`(
+  select ${feedbackEvents.gesture} from ${feedbackEvents}
+  where ${feedbackEvents.articleId} = ${articles.id}
+  order by ${feedbackEvents.id} desc limit 1
+)::text`;
+
+/** Columns every headline carries. Needs `sources` and `article_embeddings` joined. */
+function headlineColumns(model: Model) {
+  return {
+    id: articles.id,
+    title: articles.title,
+    sourceTitle: sources.title,
+    author: articles.author,
+    url: articles.url,
+    publishedAt: articles.publishedAt,
+    latestGesture,
+    logit: modelLogit(model),
+  };
+}
+
+type HeadlineRow = {
+  publishedAt: Date | null;
+  latestGesture: string | null;
+  logit: number | null;
+};
+
+const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
+
+function toRating(latest: string | null): Gesture | null {
+  return gestures.find((gesture) => gesture === latest) ?? null;
+}
+
+/** Turns a row selected with headlineColumns into what the API sends. */
+function toHeadline<T extends HeadlineRow>({ latestGesture, logit, publishedAt, ...rest }: T) {
+  return {
+    ...rest,
+    publishedAt: publishedAt?.toISOString() ?? null,
+    rating: toRating(latestGesture),
+    score: logit === null ? null : sigmoid(Number(logit)),
+  };
 }
 
 /**
@@ -67,35 +113,18 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
   const ageDays = sql`greatest(0, extract(epoch from now() - coalesce(${articles.publishedAt}, ${articles.fetchedAt})) / 86400.0)`;
   const preference = preferenceScore(model);
   const rows = await db
-    .select({
-      id: articles.id,
-      title: articles.title,
-      sourceTitle: sources.title,
-      author: articles.author,
-      url: articles.url,
-      publishedAt: articles.publishedAt,
-      contentHtml: articles.contentHtml,
-    })
+    .select({ ...headlineColumns(model), contentHtml: articles.contentHtml })
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
     .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
-    .where(
-      and(
-        eq(sources.enabled, true),
-        sql`coalesce((
-          select ${feedbackEvents.gesture} from ${feedbackEvents}
-          where ${feedbackEvents.articleId} = ${articles.id}
-          order by ${feedbackEvents.id} desc limit 1
-        )::text, 'undo') = 'undo'`,
-      ),
-    )
+    .where(and(eq(sources.enabled, true), sql`coalesce(${latestGesture}, 'undo') = 'undo'`))
     .orderBy(
       desc(sql`${preference} - ${RECENCY_WEIGHT}::float8 * ln(1 + ${ageDays})`),
       desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
       desc(articles.id),
     )
     .limit(limit);
-  return rows.map((row) => ({ ...row, publishedAt: row.publishedAt?.toISOString() ?? null }));
+  return rows.map(toHeadline);
 }
 
 /**
@@ -103,21 +132,14 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
  * state or read status so saved articles from disabled sources still open.
  */
 export async function loadArticle(db: Executor, id: number): Promise<ArticleCard | null> {
+  const model = await latestModel(db);
   const [row] = await db
-    .select({
-      id: articles.id,
-      title: articles.title,
-      sourceTitle: sources.title,
-      author: articles.author,
-      url: articles.url,
-      publishedAt: articles.publishedAt,
-      contentHtml: articles.contentHtml,
-    })
+    .select({ ...headlineColumns(model), contentHtml: articles.contentHtml })
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
     .where(eq(articles.id, id));
-  if (!row) return null;
-  return { ...row, publishedAt: row.publishedAt?.toISOString() ?? null };
+  return row ? toHeadline(row) : null;
 }
 
 /**
@@ -128,14 +150,7 @@ export async function loadReadingList(db: Executor): Promise<ArticleHeadline[]> 
   const model = await latestModel(db);
   const preference = preferenceScore(model);
   const rows = await db
-    .select({
-      id: articles.id,
-      title: articles.title,
-      sourceTitle: sources.title,
-      author: articles.author,
-      url: articles.url,
-      publishedAt: articles.publishedAt,
-    })
+    .select(headlineColumns(model))
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
     .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
@@ -145,7 +160,39 @@ export async function loadReadingList(db: Executor): Promise<ArticleHeadline[]> 
       desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
       desc(articles.id),
     );
-  return rows.map((row) => ({ ...row, publishedAt: row.publishedAt?.toISOString() ?? null }));
+  return rows.map(toHeadline);
+}
+
+/**
+ * Rated articles (latest event not an undo), most recently rated first. Only
+ * loved ones when `loved`. Includes articles from disabled sources: the owner
+ * rated them.
+ */
+export async function loadHistory(
+  db: Executor,
+  { loved = false, limit = HISTORY_LIMIT }: { loved?: boolean; limit?: number } = {},
+): Promise<ArticleHeadline[]> {
+  const model = await latestModel(db);
+  const latest = db
+    .selectDistinctOn([feedbackEvents.articleId], {
+      articleId: feedbackEvents.articleId,
+      gesture: sql<string>`${feedbackEvents.gesture}::text`.as("latest_gesture"),
+      eventId: sql<number>`${feedbackEvents.id}`.as("latest_event_id"),
+    })
+    .from(feedbackEvents)
+    .orderBy(feedbackEvents.articleId, desc(feedbackEvents.id))
+    .as("latest");
+  const rows = await db
+    // The latest gesture is already at hand: no need for the per-row subquery.
+    .select({ ...headlineColumns(model), latestGesture: latest.gesture })
+    .from(latest)
+    .innerJoin(articles, eq(articles.id, latest.articleId))
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
+    .where(loved ? eq(latest.gesture, "love") : ne(latest.gesture, "undo"))
+    .orderBy(desc(latest.eventId))
+    .limit(limit);
+  return rows.map(toHeadline);
 }
 
 /**
@@ -234,6 +281,10 @@ export function queueRoutes(db: Executor) {
   app.get("/queue", async (c) => c.json({ articles: await loadQueue(db) }));
 
   app.get("/reading-list", async (c) => c.json({ articles: await loadReadingList(db) }));
+
+  app.get("/history", async (c) => c.json({ articles: await loadHistory(db) }));
+
+  app.get("/loved", async (c) => c.json({ articles: await loadHistory(db, { loved: true }) }));
 
   app.post("/feedback", async (c) => {
     const body = feedbackRequestSchema.safeParse(await c.req.json().catch(() => undefined));
