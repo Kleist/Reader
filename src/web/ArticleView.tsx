@@ -12,7 +12,15 @@ export function formatDate(iso: string): string | null {
 }
 
 /** One article's header and sanitized text, styled for reading. */
-export function ArticleView({ article }: { article: ArticleCard }) {
+export function ArticleView({
+  article,
+  showRating = false,
+}: {
+  article: ArticleCard;
+  /** Show the owner's rating too, not just the predicted score (for rated articles). */
+  showRating?: boolean;
+}) {
+  const rating = showRating ? article.rating : null;
   const contentRef = useRef<HTMLDivElement>(null);
   const [failedImageHref, setFailedImageHref] = useState<string | null>(null);
   const date = article.publishedAt ? formatDate(article.publishedAt) : null;
@@ -43,9 +51,9 @@ export function ArticleView({ article }: { article: ArticleCard }) {
           {article.author && date && " · "}
           {date && <time dateTime={article.publishedAt ?? undefined}>{date}</time>}
         </p>
-        {(article.rating !== null || article.score !== null) && (
+        {(rating !== null || article.score !== null) && (
           <p className="mt-2">
-            <RatingBadge rating={article.rating} score={article.score} />
+            <RatingBadge rating={rating} score={article.score} />
           </p>
         )}
       </header>

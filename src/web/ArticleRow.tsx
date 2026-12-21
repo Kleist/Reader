@@ -37,10 +37,20 @@ type RowProps = {
   onSwipe?: (article: ArticleHeadline, swipe: SwipeGesture) => void;
   buttonRef?: (el: HTMLButtonElement | null) => void;
   swipeLabels?: RowSwipeLabels;
+  /** Show the owner's rating too, not just the predicted score (for lists of rated articles). */
+  showRating?: boolean;
 };
 
 /** One headline in a list: tap to open, swipe sideways to rate. */
-export function ArticleRow({ article, onOpen, onSwipe, buttonRef, swipeLabels }: RowProps) {
+export function ArticleRow({
+  article,
+  onOpen,
+  onSwipe,
+  buttonRef,
+  swipeLabels,
+  showRating = false,
+}: RowProps) {
+  const rating = showRating ? article.rating : null;
   const rowRef = useRef<HTMLLIElement>(null);
   const drag = useRef<Drag | null>(null);
   const leaving = useRef(false);
@@ -181,9 +191,9 @@ export function ArticleRow({ article, onOpen, onSwipe, buttonRef, swipeLabels }:
               </>
             )}
           </span>
-          {(article.rating !== null || article.score !== null) && (
+          {(rating !== null || article.score !== null) && (
             <span className="mt-1.5 block">
-              <RatingBadge rating={article.rating} score={article.score} />
+              <RatingBadge rating={rating} score={article.score} />
             </span>
           )}
         </button>

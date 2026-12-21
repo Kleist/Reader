@@ -170,7 +170,7 @@ export function RatedListView({
         {showCard ? (
           opened?.id === selectedId ? (
             <article aria-label={opened.title}>
-              <ArticleView article={opened} />
+              <ArticleView article={opened} showRating />
             </article>
           ) : (
             <p className="p-6 text-center text-gray-400">Loading…</p>
@@ -190,6 +190,7 @@ export function RatedListView({
                   <ArticleRow
                     key={article.id}
                     article={article}
+                    showRating
                     onOpen={(row) => {
                       lastOpenedId.current = row.id;
                       setProblem(null);
