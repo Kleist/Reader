@@ -58,6 +58,9 @@ process fetches every enabled source, one at a time, every
 `FETCH_INTERVAL_MINUTES` (default 20) after the previous run ends, so runs
 never overlap and Neon can suspend in between. A failing source is logged with
 its id and skipped; only a successful fetch updates `last_fetched_at`.
+What the server logs (fetching, embedding, ranking) also stays in memory, the
+latest 1,000 lines, for the app's Logs view (`GET /api/logs`); it starts over
+on restart, and Fly's logs keep everything.
 Re-fetching inserts only new articles (unique on source and external id) and
 never changes stored ones, so read state survives. Every request sends a
 descriptive `User-Agent`: lore.kernel.org refuses requests without one. Feeds

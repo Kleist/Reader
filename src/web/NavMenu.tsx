@@ -6,6 +6,7 @@ const navItems: readonly { view: View; label: string }[] = [
   { view: "reading-list", label: "Reading list" },
   { view: "loved", label: "Loved" },
   { view: "history", label: "History" },
+  { view: "logs", label: "Logs" },
 ];
 
 /** Burger button that opens the navigation menu. */

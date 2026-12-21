@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
+import { LogsView } from "./LogsView.tsx";
 import { MenuButton, NavMenu } from "./NavMenu.tsx";
 import { useNavigation } from "./navigation.ts";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
@@ -107,6 +108,7 @@ export function App() {
             outbox={outbox}
           />
         )}
+        {view === "logs" && <LogsView banner={<PreviewBanner />} menuButton={menuButton} />}
         <NavMenu
           open={menuOpen}
           view={view}
