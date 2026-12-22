@@ -50,6 +50,26 @@ describe.runIf(url)("storeArticles", () => {
     });
   });
 
+  it("stores an article with NUL characters, without them", async () => {
+    await inRollback(db, async (tx) => {
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Test", url: "https://example.com/store-nul" })
+        .returning({ id: sources.id });
+      if (!source) throw new Error("no source");
+      const broken = { ...article("a", "Ti\0tle"), author: "A\0B", contentHtml: "<p>Te\0xt</p>" };
+
+      expect(await storeArticles(tx, source.id, [broken, article("b")])).toBe(2);
+
+      const [stored] = await tx
+        .select()
+        .from(articles)
+        .where(eq(articles.sourceId, source.id))
+        .orderBy(articles.externalId);
+      expect(stored).toMatchObject({ title: "Title", author: "AB", contentHtml: "<p>Text</p>" });
+    });
+  });
+
   it("stores nothing for an empty fetch", async () => {
     expect(await storeArticles(db, 1, [])).toBe(0);
   });
