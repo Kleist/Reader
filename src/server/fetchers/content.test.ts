@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { extractArticleContent, fetchArticleContent, type HostLookup } from "./content.ts";
+import { extractArticleContent, fetchArticleContent } from "./content.ts";
 import type { Fetch } from "./http.ts";
+import type { HostLookup } from "./publicUrl.ts";
 
 const ARTICLE_HTML = `<!doctype html>
 <html>

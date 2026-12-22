@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { HostLookup } from "./content.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
+import type { HostLookup } from "./publicUrl.ts";
 
 const API = "https://hacker-news.firebaseio.com/v0";
 const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }];
