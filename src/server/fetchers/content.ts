@@ -208,6 +208,41 @@ function resolveBaseHref(existingHref: string | null, pageUrl: string): string |
   }
 }
 
+/** The page elements `keepOwnArticle` looks at; linkedom's own types are too loose to help. */
+type PageElement = {
+  attributes: Iterable<{ name: string; value: string }>;
+  querySelectorAll(selector: string): Iterable<PageElement>;
+};
+
+/**
+ * Whether schema.org microdata gives `element` this attribute with a matching value.
+ * linkedom keeps the case of attribute names and React writes `itemType`, so a selector
+ * would miss it.
+ */
+function hasMicrodata(element: PageElement, attribute: string, value: RegExp): boolean {
+  return Array.from(element.attributes).some(
+    (attr) => attr.name.toLowerCase() === attribute && value.test(attr.value),
+  );
+}
+
+/**
+ * Some pages show the article first in a stream of others, such as DR's short news, and
+ * Readability would keep them all. When the first of several `<article>`s is the only one
+ * marked up as a schema.org article, body included, only it is kept.
+ */
+function keepOwnArticle(document: ReturnType<typeof parseHTML>["document"]): void {
+  const all: PageElement[] = Array.from(document.querySelectorAll("article"));
+  const marked = all.filter((article) =>
+    hasMicrodata(article, "itemtype", /schema\.org\/(?:\w*Article|BlogPosting)$/),
+  );
+  const [own] = all;
+  if (!own || all.length < 2 || marked.length !== 1 || marked[0] !== own) return;
+  const parts = Array.from(own.querySelectorAll("*"));
+  if (parts.some((part) => hasMicrodata(part, "itemprop", /^articleBody$/))) {
+    document.body.replaceChildren(own);
+  }
+}
+
 /**
  * Extracts the main readable article HTML from a full web page using Readability.
  * Returns null when no article content can be extracted or parsing fails.
@@ -231,6 +266,7 @@ export function extractArticleContent(html: string, url: string): string | null 
         document.documentElement.prepend(head);
       }
     }
+    keepOwnArticle(document);
     const article = new Readability(document).parse();
     return article?.content?.trim() || null;
   } catch {
