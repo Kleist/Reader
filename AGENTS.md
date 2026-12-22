@@ -76,6 +76,9 @@ review on its own and safe to revert on its own.
 - **Feedback is append-only.** `feedback_events` is training data: insert, never update or delete.
   Rated articles are never hard-deleted (the database refuses): disable the source or
   strip `content_html` instead.
+- **Stored articles follow the code.** When a change makes sources read better, raise
+  `READER_VERSION` in `src/server/fetchers/store.ts` and note why there; never write a
+  separate fix for articles that are already stored.
 - **Gesture meaning lives in one place:** `src/shared/feedback.ts`.
 - **Imports** use explicit `.ts`/`.tsx` extensions; the build rewrites them.
 - **No new dependency** without saying in the PR why the standard library or an

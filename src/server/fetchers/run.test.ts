@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { format } from "node:util";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createDb } from "../../db/client.ts";
+import { createDb, type Tx } from "../../db/client.ts";
 import { inRollback } from "../../db/rollback.ts";
 import { articles, sources } from "../../db/schema.ts";
 import type { Fetch } from "./http.ts";
@@ -289,6 +289,131 @@ describe.runIf(url)("fetchAllSources", () => {
       expect(pages[0]).toBe("https://93.184.215.14/101");
       expect(pages).not.toContain("https://93.184.215.14/0");
       expect(pages).not.toContain("https://93.184.215.14/1");
+    });
+  });
+
+  describe("with articles an older reader version stored", () => {
+    const PAGES = "https://93.184.215.14"; // An IP address, so that the tests need no DNS.
+    const page = `<!doctype html><html><body><article><p>${"The full text of a synthetic article. ".repeat(20)}</p></article></body></html>`;
+    const html = { headers: { "Content-Type": "text/html; charset=utf-8" } };
+
+    async function addOutdated(tx: Tx, source: typeof sources.$inferInsert, names: string[]) {
+      const [row] = await tx.insert(sources).values(source).returning();
+      if (!row) throw new Error("no source");
+      await tx.insert(articles).values(
+        names.map((name, i) => ({
+          sourceId: row.id,
+          externalId: name,
+          title: name,
+          url: `${PAGES}/${name}`,
+          contentHtml: name.startsWith("full") ? "<p>In full</p>" : "Teaser.",
+          publishedAt: new Date(Date.UTC(2026, 0, 1, 0, names.length - i)),
+        })),
+      );
+      return row;
+    }
+    const contents = async (tx: Tx, sourceId: number) =>
+      new Map(
+        (await tx.select().from(articles).where(eq(articles.sourceId, sourceId))).map((row) => [
+          row.externalId,
+          row.contentHtml,
+        ]),
+      );
+
+    it("brings those in the feed and those gone from it up to date, once", async () => {
+      await inRollback(db, async (tx) => {
+        const feedUrl = "https://example.org/revised";
+        const source = await addOutdated(
+          tx,
+          { kind: "feed", title: "Revised", url: feedUrl, etag: '"v1"' },
+          ["listed", "gone", "full-gone"],
+        );
+        const rss = `<rss version="2.0"><channel><title>Revised</title><item><guid>listed</guid>
+          <title>listed</title><link>${PAGES}/listed</link><description>Teaser.</description></item></channel></rss>`;
+        const pages: string[] = [];
+        const conditional: (string | null)[] = [];
+        const fetchFn: Fetch = async (input, init) => {
+          if (String(input) !== feedUrl) {
+            pages.push(String(input));
+            return new Response(page, html);
+          }
+          const ifNoneMatch = new Headers(init?.headers).get("If-None-Match");
+          conditional.push(ifNoneMatch);
+          if (ifNoneMatch) return new Response(null, { status: 304 });
+          return new Response(rss, { headers: { ETag: '"v1"' } });
+        };
+
+        expect(await fetchSource(tx, fetchFn, source)).toBe(0);
+        expect(await fetchSource(tx, fetchFn, source)).toBe(0);
+
+        expect(conditional).toEqual([null, '"v1"']);
+        expect(pages.toSorted()).toEqual([`${PAGES}/gone`, `${PAGES}/listed`]);
+        const stored = await contents(tx, source.id);
+        expect(stored.get("listed")).toContain("The full text");
+        expect(stored.get("gone")).toMatch(/^<p>Teaser\.<\/p>.*The full text/s);
+        expect(stored.get("full-gone")).toBe("<p>In full</p>");
+      });
+    });
+
+    it("works through more than 100 pages over several runs", async () => {
+      await inRollback(db, async (tx) => {
+        const names = Array.from({ length: 101 }, (_, i) => `t${i}`);
+        const source = await addOutdated(
+          tx,
+          { kind: "feed", title: "Many", url: "https://example.org/many" },
+          names,
+        );
+        // Half of them are still in the feed, the oldest one included.
+        const items = names
+          .filter((_, i) => i % 2 === 0)
+          .map((name) => `<item><guid>${name}</guid><link>${PAGES}/${name}</link></item>`);
+        const pages: string[] = [];
+        const conditional: (string | null)[] = [];
+        const fetchFn: Fetch = async (input, init) => {
+          if (String(input) === source.url) {
+            conditional.push(new Headers(init?.headers).get("If-None-Match"));
+            return new Response(
+              `<rss version="2.0"><channel><title>Many</title>${items.join("")}</channel></rss>`,
+              { headers: { ETag: '"v1"' } },
+            );
+          }
+          pages.push(String(input));
+          return new Response("gone", { status: 410 });
+        };
+        const run = async () => {
+          const [row] = await tx.select().from(sources).where(eq(sources.id, source.id));
+          if (row) await fetchSource(tx, fetchFn, row);
+        };
+        await run();
+        expect(pages).toHaveLength(100);
+        await run();
+        await run();
+        expect(new Set(pages).size).toBe(101);
+        expect(pages).toHaveLength(101);
+        // In full until nothing is left for a later run.
+        expect(conditional).toEqual([null, null, '"v1"']);
+        expect((await contents(tx, source.id)).get("t0")).toBe("Teaser.");
+      });
+    });
+
+    it("reads the pages of Hacker News stories still on the front page again", async () => {
+      await inRollback(db, async (tx) => {
+        const source = await addOutdated(tx, { kind: "hackernews", title: "HN" }, ["9001", "9002"]);
+        const pages: string[] = [];
+        const fetchFn: Fetch = async (input) => {
+          const target = String(input);
+          if (target.endsWith("/topstories.json")) return Response.json([9001]);
+          if (target.endsWith("/item/9001.json")) {
+            return Response.json({ id: 9001, type: "story", title: "9001", url: `${PAGES}/9001` });
+          }
+          pages.push(target);
+          return new Response(page, html);
+        };
+        await fetchSource(tx, fetchFn, source);
+        await fetchSource(tx, fetchFn, source);
+        expect(pages).toEqual([`${PAGES}/9001`]);
+        expect((await contents(tx, source.id)).get("9001")).toContain("The full text");
+      });
     });
   });
 });
