@@ -1,5 +1,6 @@
 import {
   articleResponseSchema,
+  type ListFilter,
   queueResponseSchema,
   type ReaderClient,
   readingListResponseSchema,
@@ -7,6 +8,11 @@ import {
 } from "../shared/reader.ts";
 
 type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
+
+/** A list's path, with its filter as the query string. */
+function listPath(path: string, { sourceId }: ListFilter): string {
+  return sourceId === undefined ? path : `${path}?source=${sourceId}`;
+}
 
 /** The reading queue over the server API (src/server/queue.ts). */
 export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(url, init)) {
@@ -17,21 +23,21 @@ export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(u
       if (!res.ok) throw new Error(`GET /api/articles/${articleId} failed: ${res.status}`);
       return articleResponseSchema.parse(await res.json()).article;
     },
-    async fetchQueue() {
-      const res = await fetchFn("/api/queue");
+    async fetchQueue(filter = {}) {
+      const res = await fetchFn(listPath("/api/queue", filter));
       if (res.status === 401) throw new SignedOutError();
       if (!res.ok) throw new Error(`GET /api/queue failed: ${res.status}`);
       return queueResponseSchema.parse(await res.json()).articles;
     },
-    async fetchReadingList() {
-      const res = await fetchFn("/api/reading-list");
+    async fetchReadingList(filter = {}) {
+      const res = await fetchFn(listPath("/api/reading-list", filter));
       if (res.status === 401) throw new SignedOutError();
       if (!res.ok) throw new Error(`GET /api/reading-list failed: ${res.status}`);
       return readingListResponseSchema.parse(await res.json()).articles;
     },
-    async fetchHistory({ loved = false } = {}) {
+    async fetchHistory({ loved = false, ...filter } = {}) {
       const path = loved ? "/api/loved" : "/api/history";
-      const res = await fetchFn(path);
+      const res = await fetchFn(listPath(path, filter));
       if (res.status === 401) throw new SignedOutError();
       if (!res.ok) throw new Error(`GET ${path} failed: ${res.status}`);
       return readingListResponseSchema.parse(await res.json()).articles;

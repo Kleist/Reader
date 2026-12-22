@@ -5,6 +5,7 @@ import { createHttpReaderClient } from "./httpReaderClient.ts";
 const article: ArticleCard = {
   id: 7,
   title: "Synthetic",
+  sourceId: 3,
   sourceTitle: "Example feed",
   author: null,
   url: "https://example.com/7",
@@ -88,6 +89,24 @@ describe("createHttpReaderClient", () => {
       loved,
     ]);
     expect(lovedOnly.calls[0]?.url).toBe("/api/loved");
+  });
+
+  it("asks for one source's articles when a list is filtered", async () => {
+    const urls: string[] = [];
+    const client = createHttpReaderClient(async (url) => {
+      urls.push(url);
+      return Response.json({ articles: [] });
+    });
+    await client.fetchQueue({ sourceId: 3 });
+    await client.fetchReadingList({ sourceId: 3 });
+    await client.fetchHistory({ sourceId: 3 });
+    await client.fetchHistory({ loved: true, sourceId: 3 });
+    expect(urls).toEqual([
+      "/api/queue?source=3",
+      "/api/reading-list?source=3",
+      "/api/history?source=3",
+      "/api/loved?source=3",
+    ]);
   });
 
   it("reports a lost session as signed out", async () => {

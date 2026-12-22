@@ -9,6 +9,8 @@ import {
   type FeedbackRequest,
   feedbackRequestSchema,
   HISTORY_LIMIT,
+  type ListFilter,
+  listQuerySchema,
   type UndoRequest,
   undoRequestSchema,
 } from "../shared/reader.ts";
@@ -70,6 +72,7 @@ function headlineColumns(model: Model) {
   return {
     id: articles.id,
     title: articles.title,
+    sourceId: articles.sourceId,
     sourceTitle: sources.title,
     author: articles.author,
     url: articles.url,
@@ -204,6 +207,11 @@ async function loadThreadMembers(
   return [...byId.values()];
 }
 
+/** SQL condition for the articles a list is filtered to; undefined (no condition) for all. */
+function matchesFilter({ sourceId }: ListFilter) {
+  return sourceId === undefined ? undefined : eq(articles.sourceId, sourceId);
+}
+
 /**
  * Unrated articles from enabled sources, best first: by the latest
  * preference model's score minus an age penalty. An article is unrated when
@@ -213,7 +221,10 @@ async function loadThreadMembers(
  * first. Replies in a mailing-list thread are grouped onto their patch or root
  * card, including previously read messages so they can be uncollapsed.
  */
-export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<ArticleCard[]> {
+export async function loadQueue(
+  db: Executor,
+  { limit = QUEUE_LIMIT, ...filter }: ListFilter & { limit?: number } = {},
+): Promise<ArticleCard[]> {
   const model = await latestModel(db);
   const ageDays = sql`greatest(0, extract(epoch from now() - coalesce(${articles.publishedAt}, ${articles.fetchedAt})) / 86400.0)`;
   const preference = preferenceScore(model);
@@ -221,7 +232,6 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
   const rows = await db
     .select({
       ...headlineColumns(model),
-      sourceId: articles.sourceId,
       externalId: articles.externalId,
       inReplyTo: articles.inReplyTo,
       fetchedAt: articles.fetchedAt,
@@ -230,7 +240,13 @@ export async function loadQueue(db: Executor, limit = QUEUE_LIMIT): Promise<Arti
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
     .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
-    .where(and(eq(sources.enabled, true), sql`coalesce(${latestGesture}, 'undo') = 'undo'`))
+    .where(
+      and(
+        eq(sources.enabled, true),
+        sql`coalesce(${latestGesture}, 'undo') = 'undo'`,
+        matchesFilter(filter),
+      ),
+    )
     .orderBy(
       desc(sql`${preference} - ${RECENCY_WEIGHT}::float8 * ln(1 + ${ageDays})`),
       desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
@@ -267,7 +283,10 @@ export async function loadArticle(db: Executor, id: number): Promise<ArticleCard
  * All articles marked for read later, ordered with the most likely interesting
  * article at the top (by preference model score, falling back to newest first).
  */
-export async function loadReadingList(db: Executor): Promise<ArticleHeadline[]> {
+export async function loadReadingList(
+  db: Executor,
+  filter: ListFilter = {},
+): Promise<ArticleHeadline[]> {
   const model = await latestModel(db);
   const preference = preferenceScore(model);
   const rows = await db
@@ -275,7 +294,7 @@ export async function loadReadingList(db: Executor): Promise<ArticleHeadline[]> 
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
     .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
-    .where(eq(articles.readLater, true))
+    .where(and(eq(articles.readLater, true), matchesFilter(filter)))
     .orderBy(
       desc(sql`${preference}`),
       desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
@@ -291,7 +310,11 @@ export async function loadReadingList(db: Executor): Promise<ArticleHeadline[]> 
  */
 export async function loadHistory(
   db: Executor,
-  { loved = false, limit = HISTORY_LIMIT }: { loved?: boolean; limit?: number } = {},
+  {
+    loved = false,
+    limit = HISTORY_LIMIT,
+    ...filter
+  }: ListFilter & { loved?: boolean; limit?: number } = {},
 ): Promise<ArticleHeadline[]> {
   const model = await latestModel(db);
   const latest = db
@@ -310,7 +333,9 @@ export async function loadHistory(
     .innerJoin(articles, eq(articles.id, latest.articleId))
     .innerJoin(sources, eq(sources.id, articles.sourceId))
     .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
-    .where(loved ? eq(latest.gesture, "love") : ne(latest.gesture, "undo"))
+    .where(
+      and(loved ? eq(latest.gesture, "love") : ne(latest.gesture, "undo"), matchesFilter(filter)),
+    )
     .orderBy(desc(latest.eventId))
     .limit(limit);
   return rows.map(toHeadline);
@@ -399,13 +424,19 @@ export function queueRoutes(db: Executor) {
     return c.json({ article });
   });
 
-  app.get("/queue", async (c) => c.json({ articles: await loadQueue(db) }));
-
-  app.get("/reading-list", async (c) => c.json({ articles: await loadReadingList(db) }));
-
-  app.get("/history", async (c) => c.json({ articles: await loadHistory(db) }));
-
-  app.get("/loved", async (c) => c.json({ articles: await loadHistory(db, { loved: true }) }));
+  const lists: Record<string, (filter: ListFilter) => Promise<ArticleHeadline[]>> = {
+    "/queue": (filter) => loadQueue(db, filter),
+    "/reading-list": (filter) => loadReadingList(db, filter),
+    "/history": (filter) => loadHistory(db, filter),
+    "/loved": (filter) => loadHistory(db, { ...filter, loved: true }),
+  };
+  for (const [path, load] of Object.entries(lists)) {
+    app.get(path, async (c) => {
+      const query = listQuerySchema.safeParse(c.req.query());
+      if (!query.success) return c.json({ error: "Invalid source id" }, 400);
+      return c.json({ articles: await load({ sourceId: query.data.source }) });
+    });
+  }
 
   app.post("/feedback", async (c) => {
     const body = feedbackRequestSchema.safeParse(await c.req.json().catch(() => undefined));

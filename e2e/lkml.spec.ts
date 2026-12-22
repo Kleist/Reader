@@ -10,6 +10,7 @@ import { expect, openFirstArticle, test } from "./support/signedIn.ts";
 const standalonePatch: ArticleCard = {
   id: 101,
   title: "[PATCH 1/2] media: widget: Add stream support",
+  sourceId: 1,
   sourceTitle: "linux-media",
   author: "Dev Example",
   url: "https://lore.kernel.org/linux-media/20261220-1-dev@example.org/",
@@ -39,6 +40,7 @@ diff --git a/drivers/media/widget.c b/drivers/media/widget.c
 const threadCard: ArticleCard = {
   id: 203,
   title: "[PATCH 2/2] media: widget: Wire IRQ handler",
+  sourceId: 1,
   sourceTitle: "linux-media",
   author: "Dev Example",
   url: "https://lore.kernel.org/linux-media/20261220-2-dev@example.org/",

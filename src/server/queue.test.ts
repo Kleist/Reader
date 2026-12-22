@@ -23,6 +23,7 @@ import {
   loadHistory,
   loadQueue,
   loadReadingList,
+  QUEUE_LIMIT,
   recordFeedback,
   undoFeedback,
 } from "./queue.ts";
@@ -97,7 +98,7 @@ describe.runIf(url)("reading queue", () => {
       await addArticle(tx, off, "disabled", new Date("2099-04-01T00:00:00Z"));
       await recordFeedback(tx, { articleId: rated, gesture: "swipeLeft" });
 
-      const queue = await loadQueue(tx, 3);
+      const queue = await loadQueue(tx, { limit: 3 });
       expect(queue.map((a) => a.id).slice(0, 2)).toEqual([recent, old]);
       expect(queue.some((a) => a.title === "Title disabled")).toBe(false);
       expect(queue[0]).toMatchObject({
@@ -145,7 +146,7 @@ describe.runIf(url)("reading queue", () => {
         sourceBias: { [String(source)]: 0 },
       });
 
-      const queue = await loadQueue(tx, 10_000);
+      const queue = await loadQueue(tx, { limit: 10_000 });
       const ours = [likedOld, likedToday, dislikedToday, unembedded, otherModel, stale];
       const order = queue.map((a) => a.id).filter((id) => ours.includes(id));
       // Clamped score minus ln(1 + age in days): liked today ≈ 4, liked a month ago
@@ -440,6 +441,58 @@ describe.runIf(url)("reading queue", () => {
     });
   });
 
+  it("filters every list by source over the API", async () => {
+    const cookie = await sessionCookie();
+    await inRollback(db, async (tx) => {
+      const app = createApp({ auth, db: tx });
+      const wanted = await addSource(tx, "filter-wanted");
+      const other = await addSource(tx, "filter-other");
+      const add = async (source: number, name: string) => {
+        const ids = {
+          unrated: await addArticle(
+            tx,
+            source,
+            `${name}-unrated`,
+            new Date("2098-01-01T00:00:00Z"),
+          ),
+          saved: await addArticle(tx, source, `${name}-saved`, null),
+          loved: await addArticle(tx, source, `${name}-loved`, null),
+        };
+        await recordFeedback(tx, { articleId: ids.saved, gesture: "swipeRight" });
+        await recordFeedback(tx, { articleId: ids.loved, gesture: "love" });
+        return ids;
+      };
+      const mine = await add(wanted, "wanted");
+      await add(other, "other");
+      // A full page of better-placed articles from the other source must not hide this one's.
+      await tx.insert(articles).values(
+        Array.from({ length: QUEUE_LIMIT }, (_, i) => ({
+          sourceId: other,
+          externalId: `crowd-${i}`,
+          title: `Crowd ${i}`,
+          publishedAt: new Date("2099-01-01T00:00:00Z"),
+        })),
+      );
+
+      const get = (path: string) => app.request(path, { headers: { cookie } });
+      const ids = async (path: string) => {
+        const res = await get(`${path}?source=${wanted}`);
+        expect(res.status).toBe(200);
+        return readingListResponseSchema.parse(await res.json()).articles.map((a) => a.id);
+      };
+      expect(await ids("/api/queue")).toEqual([mine.unrated]);
+      expect(await ids("/api/reading-list")).toEqual([mine.saved]);
+      expect(await ids("/api/history")).toEqual([mine.loved, mine.saved]);
+      expect(await ids("/api/loved")).toEqual([mine.loved]);
+
+      for (const path of ["/api/queue", "/api/reading-list", "/api/history", "/api/loved"]) {
+        for (const bad of ["abc", "0", "", "9".repeat(30)]) {
+          expect((await get(`${path}?source=${bad}`)).status).toBe(400);
+        }
+      }
+    });
+  });
+
   it("serves the reading list over the API when signed in", async () => {
     const cookie = await sessionCookie();
     await inRollback(db, async (tx) => {
@@ -577,7 +630,7 @@ describe.runIf(url)("reading queue", () => {
         .returning({ id: articles.id });
       if (!cover || !patch1 || !patch2 || !reply1 || !reply2) throw new Error("missing articles");
 
-      const queue = await loadQueue(tx, 10);
+      const queue = await loadQueue(tx, { limit: 10 });
       const mine = queue.filter((a) => a.sourceTitle === "lkml-series");
       expect(mine.map((a) => a.title)).toEqual([
         "[PATCH 1/2] First patch",
@@ -615,7 +668,7 @@ describe.runIf(url)("reading queue", () => {
 
       await recordFeedback(tx, { articleId: patch1.id, gesture: "scrolledToEnd" });
 
-      const queue = await loadQueue(tx, 10);
+      const queue = await loadQueue(tx, { limit: 10 });
       const mine = queue.filter((a) => a.sourceTitle === "lkml-read-parent");
       expect(mine).toHaveLength(1);
       expect(mine[0]?.id).toBe(reply.id);
@@ -625,7 +678,7 @@ describe.runIf(url)("reading queue", () => {
       ]);
 
       await recordFeedback(tx, { articleId: reply.id, gesture: "scrolledToEnd" });
-      const after = await loadQueue(tx, 10);
+      const after = await loadQueue(tx, { limit: 10 });
       expect(after.filter((a) => a.sourceTitle === "lkml-read-parent")).toHaveLength(0);
     });
   });
@@ -674,7 +727,7 @@ describe.runIf(url)("reading queue", () => {
         .returning({ id: articles.id });
       if (!aRoot || !aRe1 || !aRe2 || !bRoot || !bRe) throw new Error("missing articles");
 
-      const queue = await loadQueue(tx, 10);
+      const queue = await loadQueue(tx, { limit: 10 });
       const cardA = queue.find((a) => a.sourceTitle === "lkml-src-a");
       const cardB = queue.find((a) => a.sourceTitle === "lkml-src-b");
       expect(cardA?.messages?.map((m) => m.id)).toEqual([aRoot.id, aRe1.id, aRe2.id]);
