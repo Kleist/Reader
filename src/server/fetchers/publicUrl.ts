@@ -4,7 +4,7 @@ import { type Fetch, USER_AGENT } from "./http.ts";
 import { httpUrl } from "./url.ts";
 
 const MAX_REDIRECTS = 5;
-const TIMEOUT_MS = 15_000;
+const DEFAULT_TIMEOUT_MS = 15_000;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export type ResolvedAddress = { address: string; family: number };
@@ -181,16 +181,17 @@ export async function readLimitedBytes(
 export async function getPublicUrl(
   fetchFn: Fetch,
   startUrl: string,
-  accept: string,
+  headers: Record<string, string>,
   lookup: HostLookup,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<{ response: Response; finalUrl: string } | null> {
   let currentUrl = startUrl;
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = AbortSignal.timeout(timeoutMs);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const allowed = await isAllowedUrl(currentUrl, lookup);
     if (!allowed) return null;
     const response = await fetchFn(allowed, {
-      headers: { Accept: accept, "User-Agent": USER_AGENT },
+      headers: { ...headers, "User-Agent": USER_AGENT },
       redirect: "manual",
       signal,
     });

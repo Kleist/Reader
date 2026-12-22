@@ -92,7 +92,7 @@ export async function fetchArticleContent(
   lookup: HostLookup = defaultLookup,
 ): Promise<string | null> {
   try {
-    const fetched = await getPublicUrl(fetchFn, url, ACCEPT, lookup);
+    const fetched = await getPublicUrl(fetchFn, url, { Accept: ACCEPT }, lookup);
     if (!fetched) return null;
     const { response, finalUrl } = fetched;
     if (

@@ -5,8 +5,10 @@ import { createDb } from "../../db/client.ts";
 import { inRollback } from "../../db/rollback.ts";
 import { articles, sources } from "../../db/schema.ts";
 import type { Fetch } from "./http.ts";
+import type { HostLookup } from "./publicUrl.ts";
 import { fetchAllSources, fetchSource, type Logger } from "./run.ts";
 
+const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const url = process.env.DATABASE_URL;
 const atom = readFileSync(new URL("fixtures/atom.xml", import.meta.url), "utf8");
 
@@ -35,7 +37,7 @@ describe.runIf(url)("fetchAllSources", () => {
       };
       const log = { info: vi.fn<Logger["info"]>(), error: vi.fn<Logger["error"]>() };
 
-      await fetchAllSources(tx, fetchFn, log);
+      await fetchAllSources(tx, fetchFn, log, publicLookup);
 
       expect(requested).not.toContain("https://off.example.com/feed");
       expect(log.error).toHaveBeenCalledWith(
@@ -71,8 +73,8 @@ describe.runIf(url)("fetchAllSources", () => {
       };
       const log = { info: vi.fn<Logger["info"]>(), error: vi.fn<Logger["error"]>() };
 
-      await fetchAllSources(tx, fetchFn, log);
-      await fetchAllSources(tx, fetchFn, log);
+      await fetchAllSources(tx, fetchFn, log, publicLookup);
+      await fetchAllSources(tx, fetchFn, log, publicLookup);
 
       expect(conditional).toEqual([null, '"v1"']);
       const stored = await tx
@@ -99,7 +101,7 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response(null, { status: 304 });
       };
 
-      await fetchSource(tx, fetchFn, source);
+      await fetchSource(tx, fetchFn, source, publicLookup);
 
       const [stored] = await tx.select().from(sources).where(eq(sources.id, source.id));
       expect(stored).toMatchObject({ enabled: false, title: "Renamed", etag: '"v1"' });
@@ -122,7 +124,7 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response(atom, { headers: { ETag: '"stale-etag"' } });
       };
 
-      await fetchSource(tx, fetchFn, source);
+      await fetchSource(tx, fetchFn, source, publicLookup);
 
       const [stored] = await tx.select().from(sources).where(eq(sources.id, source.id));
       expect(stored).toMatchObject({
@@ -168,8 +170,8 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response("not found", { status: 404 });
       };
 
-      expect(await fetchSource(tx, fetchFn, source)).toBe(1);
-      expect(await fetchSource(tx, fetchFn, source)).toBe(0);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(1);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(0);
       expect(requested.filter((entry) => entry === pageUrl)).toHaveLength(1);
       const [stored] = await tx
         .select({ contentHtml: articles.contentHtml })
