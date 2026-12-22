@@ -64,6 +64,8 @@ export const articles = pgTable(
     fetchedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     readAt: timestamp({ withTimezone: true }),
     readLater: boolean().notNull().default(false),
+    /** When the stored text last changed. An embedding made before that is out of date. */
+    contentChangedAt: timestamp({ withTimezone: true }),
   },
   (t) => [
     uniqueIndex("articles_source_external_id").on(t.sourceId, t.externalId),

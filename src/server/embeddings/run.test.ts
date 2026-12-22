@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb, type Executor } from "../../db/client.ts";
 import { inRollback } from "../../db/rollback.ts";
@@ -44,8 +44,8 @@ async function addArticles(db: Executor, sourceId: number, count: number) {
 }
 
 describe.runIf(url)("embedPendingArticles", () => {
-  const { db, sql } = createDb(url ?? "");
-  afterAll(() => sql.end());
+  const { db, sql: client } = createDb(url ?? "");
+  afterAll(() => client.end());
 
   it("embeds each article from an enabled source once, in batches", async () => {
     await inRollback(db, async (tx) => {
@@ -76,6 +76,33 @@ describe.runIf(url)("embedPendingArticles", () => {
       const again = fakeEmbed();
       expect(await embedPendingArticles(tx, again.embed, silent, { model: "fake-model" })).toBe(0);
       expect(again.seen).toEqual([]);
+    });
+  });
+
+  it("embeds an article again once its text has changed, keeping the old one until then", async () => {
+    await inRollback(db, async (tx) => {
+      await embedPendingArticles(tx, fakeEmbed().embed, silent, { model: "old", maxBatches: 1000 });
+      const [id = 0] = await addArticles(tx, await addSource(tx, "changed"), 1);
+      const options = { model: "fake-model" };
+      await embedPendingArticles(tx, fakeEmbed().embed, silent, options);
+      const stored = async () =>
+        (await tx.select().from(articleEmbeddings).where(eq(articleEmbeddings.articleId, id)))[0]
+          ?.embedding[0];
+      const before = await stored();
+
+      await tx
+        .update(articles)
+        .set({ contentHtml: "<p>Much longer text</p>", contentChangedAt: sql`clock_timestamp()` })
+        .where(eq(articles.id, id));
+      const failing: Embed = async () => {
+        throw new Error("down");
+      };
+      await expect(embedPendingArticles(tx, failing, silent, options)).rejects.toThrow("down");
+      expect(await stored()).toBe(before);
+
+      expect(await embedPendingArticles(tx, fakeEmbed().embed, silent, options)).toBe(1);
+      expect(await stored()).toBe("Article \nchanged\n\nMuch longer text".length);
+      expect(await embedPendingArticles(tx, fakeEmbed().embed, silent, options)).toBe(0);
     });
   });
 

@@ -130,7 +130,9 @@ in `src/server/embeddings/`. The text embedded is the title, source, author
 and the first 4,000 characters of the article's text. Right after each fetch
 run, the scheduler embeds articles that have none yet, newest first, up to
 640 per run, so a slow run (at worst ten one-minute timeouts) pushes the
-next fetch back rather than overlapping it. An article Voyage refuses is
+next fetch back rather than overlapping it. An article whose
+stored text changes is embedded again, and scored by its old embedding until
+then. An article Voyage refuses is
 logged by id and skipped until the server restarts, so it can't block the
 rest. The key is the `VOYAGE_API_KEY` Fly secret; without it nothing is
 embedded. Article text is sent to Voyage, so it sees what the owner
