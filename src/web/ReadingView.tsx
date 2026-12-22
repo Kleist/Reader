@@ -32,6 +32,10 @@ type Props = {
   active?: boolean;
   /** Shared outbox ref so other views can wait for in-flight feedback/undo writes. */
   outbox?: RefObject<Promise<void>>;
+  /** Show only this source's articles; undefined for all. */
+  sourceId?: number | undefined;
+  /** Control that chooses the source, shown next to the list's heading. */
+  sourceFilter?: ReactNode;
   /** The article opened from the list, or null to show the list. */
   selectedId: number | null;
   /** Opens an article from the list. */
@@ -76,6 +80,8 @@ export function ReadingView({
   menuButton,
   active = true,
   outbox: sharedOutbox,
+  sourceId,
+  sourceFilter,
   selectedId,
   onOpen,
   onAdvance,
@@ -93,7 +99,8 @@ export function ReadingView({
   const [problem, setProblem] = useState<Problem | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const rated = useRef(new Set<number>());
-  const loading = useRef(false);
+  // The request for more articles on its way, if any; replaced when the filter changes.
+  const loading = useRef<symbol | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const history = useRef<Rating[]>([]);
   // Ratings and undos go to the server one at a time, in order: an undo must
@@ -106,32 +113,54 @@ export function ReadingView({
 
   const refill = useCallback(() => {
     if (loading.current) return;
-    loading.current = true;
-    client.fetchQueue().then(
-      (articles) => {
-        loading.current = false;
-        // Skip what is already shown, and what was rated while its feedback is still in flight.
-        setQueue((q) => {
-          const shownIds = new Set<number>();
-          for (const item of q ?? []) {
-            shownIds.add(item.id);
-            for (const id of unreadArticleIds(item)) shownIds.add(id);
-          }
-          const fresh = articles.filter(
-            (a) =>
-              !shownIds.has(a.id) &&
-              !unreadArticleIds(a).some((id) => shownIds.has(id)) &&
-              !unreadArticleIds(a).every((id) => rated.current.has(id)),
-          );
-          return [...(q ?? []), ...fresh];
-        });
-      },
-      (cause: unknown) => {
-        loading.current = false;
-        setProblem(problemFrom(cause, "Could not load articles."));
-      },
-    );
-  }, [client]);
+    const request = Symbol();
+    loading.current = request;
+    // A new list waits for pending ratings and undos, so it has them applied. More articles for
+    // the current one don't wait: on a slow connection the queue would run dry meanwhile.
+    const ready = queueRef.current === null ? outbox.current : Promise.resolve();
+    ready
+      .then(() => client.fetchQueue({ sourceId }))
+      .then(
+        (articles) => {
+          if (loading.current !== request) return;
+          loading.current = null;
+          // Skip what is already shown, and what was rated while its feedback is still in flight.
+          setQueue((q) => {
+            const shownIds = new Set<number>();
+            for (const item of q ?? []) {
+              shownIds.add(item.id);
+              for (const id of unreadArticleIds(item)) shownIds.add(id);
+            }
+            const fresh = articles.filter(
+              (a) =>
+                !shownIds.has(a.id) &&
+                !unreadArticleIds(a).some((id) => shownIds.has(id)) &&
+                !unreadArticleIds(a).every((id) => rated.current.has(id)),
+            );
+            return [...(q ?? []), ...fresh];
+          });
+        },
+        (cause: unknown) => {
+          if (loading.current !== request) return;
+          loading.current = null;
+          setProblem(problemFrom(cause, "Could not load articles."));
+        },
+      );
+  }, [client, outbox, sourceId]);
+
+  // Another filter is another list: start over, and ignore the answer still on its way for the
+  // old one. Ratings of this visit stay undoable, and an undone article shows on top whatever
+  // its source, so the owner sees what came back.
+  const loadedSourceId = useRef(sourceId);
+  useEffect(() => {
+    if (loadedSourceId.current === sourceId) return;
+    loadedSourceId.current = sourceId;
+    loading.current = null;
+    setProblem(null);
+    // The effect below reads the ref before the next render updates it.
+    queueRef.current = null;
+    setQueue(null);
+  }, [sourceId]);
 
   const left = queue?.length;
   useEffect(() => {
@@ -366,36 +395,45 @@ export function ReadingView({
         />
       ) : (
         <main className="flex-1 overflow-y-auto overscroll-contain">
-          {queue === null ? (
-            !problem && <p className="p-6 text-center text-gray-400">Loading…</p>
-          ) : queue.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-              <h2 className="text-xl font-semibold">All caught up</h2>
-              <p className="mt-2 text-gray-400">No more articles in the queue.</p>
-            </div>
-          ) : (
-            <div className="mx-auto max-w-2xl px-4 py-6">
+          <div className="mx-auto flex min-h-full max-w-2xl flex-col px-4 py-6">
+            <div className="flex items-center justify-between gap-4">
               <h2 className="text-xl font-semibold text-gray-50">Queue</h2>
-              <p className="mt-1 text-xs text-gray-400">
-                Swipe right to like and save for later, or left if you don't like it.
-              </p>
-              <ul className="mt-4 divide-y divide-gray-800 border-t border-gray-800">
-                {queue.map((article) => (
-                  <ArticleRow
-                    key={article.id}
-                    article={article}
-                    swipeLabels={QUEUE_ROW_LABELS}
-                    onOpen={openRow}
-                    onSwipe={swipeRow}
-                    buttonRef={(el) => {
-                      if (el) rowButtons.current.set(article.id, el);
-                      else rowButtons.current.delete(article.id);
-                    }}
-                  />
-                ))}
-              </ul>
+              {sourceFilter}
             </div>
-          )}
+            {queue === null ? (
+              !problem && <p className="p-6 text-center text-gray-400">Loading…</p>
+            ) : queue.length === 0 ? (
+              <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+                <h3 className="text-xl font-semibold">All caught up</h3>
+                <p className="mt-2 text-gray-400">
+                  {sourceId === undefined
+                    ? "No more articles in the queue."
+                    : "No more articles from this source in the queue."}
+                </p>
+              </div>
+            ) : (
+              <>
+                <p className="mt-1 text-xs text-gray-400">
+                  Swipe right to like and save for later, or left if you don't like it.
+                </p>
+                <ul className="mt-4 divide-y divide-gray-800 border-t border-gray-800">
+                  {queue.map((article) => (
+                    <ArticleRow
+                      key={article.id}
+                      article={article}
+                      swipeLabels={QUEUE_ROW_LABELS}
+                      onOpen={openRow}
+                      onSwipe={swipeRow}
+                      buttonRef={(el) => {
+                        if (el) rowButtons.current.set(article.id, el);
+                        else rowButtons.current.delete(article.id);
+                      }}
+                    />
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
         </main>
       )}
     </div>
