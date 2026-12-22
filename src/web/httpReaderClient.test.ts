@@ -109,6 +109,13 @@ describe("createHttpReaderClient", () => {
     ]);
   });
 
+  it("reads a list's counts per source", async () => {
+    const counts = [{ sourceId: 3, count: 12 }];
+    const { fetchFn, calls } = fakeFetch(Response.json({ counts }));
+    expect(await createHttpReaderClient(fetchFn).fetchSourceCounts("reading-list")).toEqual(counts);
+    expect(calls[0]?.url).toBe("/api/source-counts?list=reading-list");
+  });
+
   it("reports a lost session as signed out", async () => {
     const signedOut = () => Response.json({ error: "Not signed in" }, { status: 401 });
     const client = createHttpReaderClient(async () => signedOut());
@@ -116,6 +123,7 @@ describe("createHttpReaderClient", () => {
     await expect(client.fetchQueue()).rejects.toBeInstanceOf(SignedOutError);
     await expect(client.fetchReadingList()).rejects.toBeInstanceOf(SignedOutError);
     await expect(client.fetchHistory()).rejects.toBeInstanceOf(SignedOutError);
+    await expect(client.fetchSourceCounts("queue")).rejects.toBeInstanceOf(SignedOutError);
     await expect(
       client.sendFeedback({ articleId: 7, gesture: "swipeLeft" }),
     ).rejects.toBeInstanceOf(SignedOutError);

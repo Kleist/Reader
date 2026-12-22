@@ -15,6 +15,7 @@ import {
   articleResponseSchema,
   queueResponseSchema,
   readingListResponseSchema,
+  sourceCountsResponseSchema,
 } from "../shared/reader.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
@@ -23,6 +24,7 @@ import {
   loadHistory,
   loadQueue,
   loadReadingList,
+  loadSourceCounts,
   QUEUE_LIMIT,
   recordFeedback,
   undoFeedback,
@@ -490,6 +492,79 @@ describe.runIf(url)("reading queue", () => {
           expect((await get(`${path}?source=${bad}`)).status).toBe(400);
         }
       }
+    });
+  });
+
+  it("counts each source's articles in a list, beyond the list's cap", async () => {
+    const cookie = await sessionCookie();
+    await inRollback(db, async (tx) => {
+      const app = createApp({ auth, db: tx });
+      const source = await addSource(tx, "counted");
+      const off = await addSource(tx, "counted-off", false);
+      const empty = await addSource(tx, "counted-empty");
+      await tx.insert(articles).values(
+        Array.from({ length: QUEUE_LIMIT + 5 }, (_, i) => ({
+          sourceId: source,
+          externalId: `unrated-${i}`,
+          title: `Unrated ${i}`,
+        })),
+      );
+      await addArticle(tx, off, "off-unrated", null);
+      const gestures = ["swipeRight", "swipeRight", "swipeLeft", "love"] as const;
+      for (const [i, gesture] of gestures.entries()) {
+        const id = await addArticle(tx, source, `rated-${i}`, null);
+        await recordFeedback(tx, { articleId: id, gesture });
+      }
+      const savedOff = await addArticle(tx, off, "off-saved", null);
+      await recordFeedback(tx, { articleId: savedOff, gesture: "swipeRight" });
+      const undone = await addArticle(tx, source, "undone", null);
+      await recordFeedback(tx, { articleId: undone, gesture: "love" });
+      await undoFeedback(tx, { articleId: undone });
+
+      const get = (query: string) =>
+        app.request(`/api/source-counts${query}`, { headers: { cookie } });
+      const counts = async (list: string) => {
+        const res = await get(`?list=${list}`);
+        expect(res.status).toBe(200);
+        const body = sourceCountsResponseSchema.parse(await res.json());
+        return [source, off, empty].map(
+          (id) => body.counts.find((row) => row.sourceId === id)?.count ?? 0,
+        );
+      };
+      expect(await counts("queue")).toEqual([QUEUE_LIMIT + 6, 0, 0]);
+      expect(await counts("reading-list")).toEqual([2, 1, 0]);
+      expect(await counts("history")).toEqual([4, 1, 0]);
+      expect(await counts("loved")).toEqual([1, 0, 0]);
+      expect((await get("?list=logs")).status).toBe(400);
+      expect((await get("")).status).toBe(400);
+      expect((await app.request("/api/source-counts?list=queue")).status).toBe(401);
+    });
+  });
+
+  it("counts a mailing-list thread as the one card it is in the queue", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "counted-threads");
+      const mail = async (externalId: string, title: string, inReplyTo: string | null = null) => {
+        const [row] = await tx
+          .insert(articles)
+          .values({ sourceId: source, externalId, title, inReplyTo })
+          .returning({ id: articles.id });
+        if (!row) throw new Error("no article");
+        return row.id;
+      };
+      await mail("cover", "[PATCH 0/1] Cover");
+      await mail("patch", "[PATCH 1/1] Change", "cover");
+      const read = await mail("reply", "Re: [PATCH 1/1] Change", "patch");
+      await mail("reply-to-reply", "Re: [PATCH 1/1] Change", "reply");
+      await mail("reply-to-lost", "Re: Something older", "lost");
+      await mail("sibling-to-lost", "Re: Something older", "lost");
+      await mail("alone", "A question");
+      await recordFeedback(tx, { articleId: read, gesture: "swipeLeft" });
+
+      const cards = await loadQueue(tx, { sourceId: source });
+      expect(cards).toHaveLength(4);
+      const counts = await loadSourceCounts(tx, "queue");
+      expect(counts.find((row) => row.sourceId === source)?.count).toBe(cards.length);
     });
   });
 
