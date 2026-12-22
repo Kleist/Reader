@@ -562,7 +562,7 @@ describe.runIf(url)("reading queue", () => {
       await recordFeedback(tx, { articleId: read, gesture: "swipeLeft" });
 
       const cards = await loadQueue(tx, { sourceId: source });
-      expect(cards).toHaveLength(4);
+      expect(cards).toHaveLength(3);
       const counts = await loadSourceCounts(tx, "queue");
       expect(counts.find((row) => row.sourceId === source)?.count).toBe(cards.length);
     });
@@ -661,10 +661,10 @@ describe.runIf(url)("reading queue", () => {
     expect(undo.status).toBe(401);
   });
 
-  it("groups replies onto their patch card while keeping patch-series emails separate", async () => {
+  it("groups a patch series and its replies onto one card, apart from its next version", async () => {
     await inRollback(db, async (tx) => {
       const source = await addSource(tx, "lkml-series");
-      const [cover, patch1, patch2, reply1, reply2] = await tx
+      const [cover, patch1, patch2, reply1, reply2, next] = await tx
         .insert(articles)
         .values([
           {
@@ -701,20 +701,90 @@ describe.runIf(url)("reading queue", () => {
             title: "Re: [PATCH 1/2] First patch",
             publishedAt: new Date("2099-05-01T12:00:00Z"),
           },
+          {
+            sourceId: source,
+            externalId: "series-v2-0",
+            inReplyTo: "series-0",
+            title: "[PATCH v2 0/2] Series cover",
+            publishedAt: new Date("2099-05-01T09:00:00Z"),
+          },
         ])
         .returning({ id: articles.id });
-      if (!cover || !patch1 || !patch2 || !reply1 || !reply2) throw new Error("missing articles");
+      if (!cover || !patch1 || !patch2 || !reply1 || !reply2 || !next)
+        throw new Error("missing articles");
 
       const queue = await loadQueue(tx, { limit: 10 });
       const mine = queue.filter((a) => a.sourceTitle === "lkml-series");
       expect(mine.map((a) => a.title)).toEqual([
-        "[PATCH 1/2] First patch",
-        "[PATCH 2/2] Second patch",
         "[PATCH 0/2] Series cover",
+        "[PATCH v2 0/2] Series cover",
       ]);
-      expect(mine[0]?.messages?.map((m) => m.id)).toEqual([patch1.id, reply1.id, reply2.id]);
+      expect(mine[0]?.messages?.map((m) => m.id)).toEqual([
+        cover.id,
+        patch1.id,
+        patch2.id,
+        reply1.id,
+        reply2.id,
+      ]);
       expect(mine[1]?.messages).toBeUndefined();
-      expect(mine[2]?.messages).toBeUndefined();
+
+      // Patches that are already read are still loaded with a new reply's card.
+      for (const { id } of [cover, patch1, patch2, reply1]) {
+        await recordFeedback(tx, { articleId: id, gesture: "scrolledToEnd" });
+      }
+      const [later] = await loadQueue(tx, { sourceId: source });
+      expect(later?.title).toBe("[PATCH 0/2] Series cover");
+      expect(later?.messages?.map((m) => m.read)).toEqual([true, true, true, true, false]);
+    });
+  });
+
+  it("fills the queue when one series has more patches than the first candidates", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "lkml-long-series");
+      const patch = (n: number) => ({
+        sourceId: source,
+        externalId: `long-${n}`,
+        inReplyTo: n === 0 ? null : "long-0",
+        title: `[PATCH ${n}/150] Long series`,
+        publishedAt: new Date("2099-05-02T10:00:00Z"),
+      });
+      const older = (n: number) => ({
+        sourceId: source,
+        externalId: `older-${n}`,
+        title: `[PATCH] Older ${n}`,
+        publishedAt: new Date("2099-05-01T10:00:00Z"),
+      });
+      await tx
+        .insert(articles)
+        .values([
+          ...Array.from({ length: 151 }, (_, n) => patch(n)),
+          ...Array.from({ length: 5 }, (_, n) => older(n)),
+        ]);
+
+      const queue = await loadQueue(tx, { sourceId: source });
+
+      expect(queue).toHaveLength(6);
+      expect(queue[0]?.messages).toHaveLength(151);
+      const counts = await loadSourceCounts(tx, "queue");
+      expect(counts.find((row) => row.sourceId === source)?.count).toBe(6);
+    });
+  });
+
+  it("shows the read patches of a series whose cover letter was not fetched", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "lkml-lost-cover");
+      const [first] = await tx
+        .insert(articles)
+        .values([
+          { sourceId: source, externalId: "a", inReplyTo: "lost", title: "[PATCH 1/2] A" },
+          { sourceId: source, externalId: "b", inReplyTo: "lost", title: "[PATCH 2/2] B" },
+        ])
+        .returning({ id: articles.id });
+      if (!first) throw new Error("no article");
+      await recordFeedback(tx, { articleId: first.id, gesture: "scrolledToEnd" });
+
+      const [card] = await loadQueue(tx, { sourceId: source });
+      expect(card?.messages?.map((m) => m.read)).toEqual([true, false]);
     });
   });
 

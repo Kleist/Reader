@@ -50,7 +50,7 @@ describe("cleanThreadTitle", () => {
 });
 
 describe("groupThreadCards", () => {
-  it("keeps patch series items as separate cards and groups replies onto their patch", () => {
+  it("puts a patch series, its cover letter and all replies on one card", () => {
     const cover = makeCandidate({
       id: 1,
       externalId: "patch-0",
@@ -99,13 +99,40 @@ describe("groupThreadCards", () => {
     const all = [coverReply, reply2, reply1, patch2, patch1, cover];
     const cards = groupThreadCards(all, all, 10);
 
-    expect(cards).toHaveLength(3);
+    expect(cards).toHaveLength(1);
     expect(cards[0]?.title).toBe("[PATCH 0/2] Series cover letter");
-    expect(cards[0]?.messages?.map((m) => m.id)).toEqual([1, 6]);
-    expect(cards[1]?.title).toBe("[PATCH 1/2] First patch");
-    expect(cards[1]?.messages?.map((m) => m.id)).toEqual([2, 4, 5]);
-    expect(cards[2]?.title).toBe("[PATCH 2/2] Second patch");
-    expect(cards[2]?.messages).toBeUndefined();
+    expect(cards[0]?.messages?.map((m) => m.id)).toEqual([1, 2, 3, 4, 5, 6]);
+  });
+
+  it("keeps a new version sent in reply to the last one as its own card", () => {
+    const mail = (id: number, title: string, inReplyTo: string | null) =>
+      makeCandidate({ id, externalId: `m${id}`, title, inReplyTo });
+    const all = [
+      mail(1, "[PATCH 0/1] Foo", null),
+      mail(2, "[PATCH 1/1] Foo", "m1"),
+      mail(3, "[PATCH v2 0/1] Foo", "m1"),
+      mail(4, "[PATCH v2 1/1] Foo", "m3"),
+      mail(5, "Re: [PATCH v2 1/1] Foo", "m4"),
+    ];
+    const cards = groupThreadCards(all, all, 10);
+    expect(cards.map((c) => c.messages?.map((m) => m.id))).toEqual([
+      [1, 2],
+      [3, 4, 5],
+    ]);
+  });
+
+  it("groups a series whose cover letter was not fetched, or that has none", () => {
+    const mail = (id: number, title: string, inReplyTo: string | null) =>
+      makeCandidate({ id, externalId: `m${id}`, title, inReplyTo });
+    const all = [
+      mail(1, "[PATCH 1/2] Lost cover", "lost"),
+      mail(2, "[PATCH 2/2] Lost cover", "lost"),
+      mail(3, "[PATCH 1/2] No cover", null),
+      mail(4, "[PATCH 2/2] No cover", "m3"),
+      mail(5, "[PATCH] Unrelated fix", "m3"),
+    ];
+    const cards = groupThreadCards(all, all, 10);
+    expect(cards.map((c) => c.messages?.map((m) => m.id) ?? [c.id])).toEqual([[1, 2], [3, 4], [5]]);
   });
 
   it("keeps a v2 patch replying to v1 as its own card", () => {
@@ -119,6 +146,31 @@ describe("groupThreadCards", () => {
     const cards = groupThreadCards([v2, v1], [v2, v1], 10);
     expect(cards).toHaveLength(2);
     expect(cards.map((c) => c.title)).toEqual(["[PATCH v2 1/2] Foo", "[PATCH v1 1/2] Foo"]);
+  });
+
+  it.each([
+    ["[PATCHv2 1/2] Foo", "[PATCH 0/2] Foo"],
+    ["[RFCv2 PATCH 1/2] Foo", "[RFC PATCH 0/2] Foo"],
+    ["[PATCH 1/2] Foo", "[RFC PATCH 0/2] Foo"],
+    ["[PATCH 1/2] Bar", "[PATCH 2/3] Foo"],
+  ])("does not put %s on the card of %s", (reply, parent) => {
+    const all = [
+      makeCandidate({ id: 1, externalId: "parent", title: parent }),
+      makeCandidate({ id: 2, externalId: "reply", inReplyTo: "parent", title: reply }),
+    ];
+    expect(groupThreadCards(all, all, 10)).toHaveLength(2);
+  });
+
+  it("keeps versions apart when all reply to the same mail that was not fetched", () => {
+    const mail = (id: number, title: string) =>
+      makeCandidate({ id, externalId: `m${id}`, title, inReplyTo: "lost" });
+    const all = [
+      mail(1, "[PATCH 1/2] Foo"),
+      mail(2, "[PATCH v2 1/2] Foo"),
+      mail(3, "Re: [PATCH v2 0/2] Foo"),
+    ];
+    const cards = groupThreadCards(all, all, 10);
+    expect(cards.map((c) => c.messages?.map((m) => m.id) ?? [c.id])).toEqual([[1], [2, 3]]);
   });
 
   it("includes previously read patch with read: true alongside new unread reply", () => {

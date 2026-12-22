@@ -3,7 +3,49 @@ import type { ArticleCard } from "./reader.ts";
 
 /** Whether a subject starts a patch/RFC email (not a reply such as `Re: [PATCH ...]`). */
 export function isPatchSubject(title: string): boolean {
-  return /^\[[^\]]*\b(?:PATCH|RFC)\b[^\]]*\]/i.test(title.trim());
+  return /^\[[^\]]*\b(?:PATCH|RFC)(?:v\d+)?\b[^\]]*\]/i.test(title.trim());
+}
+
+/**
+ * Which posting of a patch a subject belongs to: its version, and whether it is
+ * an RFC. `Re: [RFC PATCH v2 1/3]` and `[RFCv2 PATCH 0/3]` are the same one.
+ */
+function patchRevision(title: string): string {
+  const tag = /^\[[^\]]*\]/.exec(cleanThreadTitle(title))?.[0] ?? "";
+  const version = /(?:\b|PATCH|RFC)v(\d+)\b/i.exec(tag)?.[1] ?? "1";
+  return `${/\bRFC/i.test(tag) ? "rfc " : ""}v${version}`;
+}
+
+/** The number of patches in the series, from a subject such as `[PATCH 2/5]`. */
+function seriesLength(title: string): number | null {
+  const total = /^\[[^\]]*\b\d+\/(\d+)\b/.exec(title.trim())?.[1];
+  return total === undefined ? null : Number(total);
+}
+
+/**
+ * Whether a patch email shares its parent's card: a numbered patch (`2/5`, not
+ * the cover letter `0/5`) sent in reply to its cover letter or an earlier patch
+ * of the same series and version. A parent that was never fetched is taken to
+ * be the cover letter. Any other patch, such as a new version sent in reply to
+ * the last one, starts its own card.
+ */
+export function joinsSeries(
+  patch: Pick<ThreadLink, "title">,
+  parent: Pick<ThreadLink, "title"> | undefined,
+): boolean {
+  if (!isNumberedPatch(patch.title)) return false;
+  if (!parent) return true;
+  const parentLength = seriesLength(parent.title);
+  return (
+    isPatchSubject(parent.title) &&
+    patchRevision(parent.title) === patchRevision(patch.title) &&
+    (parentLength === null || parentLength === seriesLength(patch.title))
+  );
+}
+
+/** Whether a subject is a patch within a series, such as `[PATCH 2/5]`; not the cover letter. */
+export function isNumberedPatch(title: string): boolean {
+  return isPatchSubject(title) && /^\[[^\]]*\b0*[1-9]\d*\/\d+[^\]]*\]/.test(title.trim());
 }
 
 /** Strips leading reply/forward prefixes (`Re:`, `Aw:`, `Fwd:`, etc.) from a thread title. */
@@ -33,23 +75,23 @@ type ThreadLink = Pick<ThreadCandidate, "externalId" | "inReplyTo" | "title">;
 
 /**
  * Computes the grouping key for a mailing-list message within its source.
- * Every patch email (`[PATCH ...]`, `[RFC ...]`) is its own root so each patch
- * in a series (and each new revision) stays its own card, while replies walk
- * `inReplyTo` back to the patch or root message.
+ * Walks `inReplyTo` back to the root message or to the patch that starts the
+ * card, so a patch series is one card with its cover letter and all replies,
+ * and a new version of it is another (see joinsSeries).
  */
 export function groupKeyFor(
   article: ThreadLink,
   byExternalId: ReadonlyMap<string, ThreadLink>,
 ): string {
-  if (isPatchSubject(article.title)) return article.externalId;
   const visited = new Set<string>([article.externalId]);
   let cur = article;
   while (cur.inReplyTo) {
     const parent = byExternalId.get(cur.inReplyTo);
-    // Group sibling replies that point at the same un-fetched parent message.
-    if (!parent) return cur.inReplyTo;
+    if (isPatchSubject(cur.title) && !joinsSeries(cur, parent)) return cur.externalId;
+    // Group siblings that point at the same un-fetched parent message, unless they
+    // are different versions of a patch that were all sent in reply to it.
+    if (!parent) return `${cur.inReplyTo} ${patchRevision(cur.title)}`;
     if (visited.has(parent.externalId)) return [...visited].sort()[0] ?? cur.externalId;
-    if (isPatchSubject(parent.title)) return parent.externalId;
     visited.add(parent.externalId);
     cur = parent;
   }
