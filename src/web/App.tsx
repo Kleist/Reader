@@ -149,7 +149,15 @@ export function App() {
             outbox={outbox}
           />
         )}
-        {view === "explore" && <ExploreView banner={<PreviewBanner />} menuButton={menuButton} />}
+        {view === "explore" && (
+          <ExploreView
+            banner={<PreviewBanner />}
+            menuButton={menuButton}
+            onFollowed={() =>
+              sourcesClient.listSources().then(setSources, (cause: unknown) => console.error(cause))
+            }
+          />
+        )}
         {view === "logs" && <LogsView banner={<PreviewBanner />} menuButton={menuButton} />}
         <NavMenu
           open={menuOpen}

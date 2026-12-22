@@ -14,6 +14,8 @@ type Props = {
   banner?: ReactNode;
   /** Burger menu button, shown in the header. */
   menuButton?: ReactNode;
+  /** Called once a site has become a source, so lists of sources can be refreshed. */
+  onFollowed: () => void;
 };
 
 const sections: Record<SuggestionReason, { heading: string; about: string }> = {
@@ -36,7 +38,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 }
 
 /** Sites the owner does not follow yet, each with a way to start following it. */
-export function ExploreView({ banner, menuButton }: Props) {
+export function ExploreView({ banner, menuButton, onFollowed }: Props) {
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
   /** Followed since the view opened: they stay listed, so nothing moves under a finger. */
   const [followed, setFollowed] = useState<ReadonlySet<number>>(new Set());
@@ -80,6 +82,7 @@ export function ExploreView({ banner, menuButton }: Props) {
       if (action === "follow") {
         setFollowed((prev) => new Set(prev).add(id));
         setAnnouncement(`Following ${title}.`);
+        onFollowed();
       } else {
         setSuggestions((prev) => prev?.filter((item) => item.id !== id) ?? null);
         setAnnouncement(`${title} hidden.`);

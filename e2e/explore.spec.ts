@@ -72,3 +72,34 @@ test("Explore says so when there is nothing to suggest", async ({ page }) => {
   await openExplore(page);
   await expect(page.getByText("Nothing to suggest right now.")).toBeVisible();
 });
+
+test("a followed site can be picked in the source filter right away", async ({ page }) => {
+  let followed = false;
+  await page.route("**/api/explore", (route) => route.fulfill({ json: { suggestions } }));
+  await page.route("**/api/explore/*/follow", async (route) => {
+    followed = true;
+    await route.fulfill({ status: 204 });
+  });
+  const source = (id: number, title: string) => ({
+    id,
+    kind: "feed",
+    title,
+    url: `https://${id}.example/feed`,
+    enabled: true,
+    lastFetchedAt: null,
+  });
+  await page.route("**/api/sources", (route) =>
+    route.fulfill({
+      json: {
+        sources: [source(1, "One"), source(2, "Two"), ...(followed ? [source(3, "Three")] : [])],
+      },
+    }),
+  );
+  await openExplore(page);
+  await page.getByRole("button", { name: "Follow A stranger's notebook" }).click();
+  await expect(page.getByText("Following. Its articles")).toBeVisible();
+  await page.goBack();
+  await expect(
+    page.getByLabel("Filter by source").getByRole("option", { name: "Three" }),
+  ).toBeAttached();
+});
