@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { type ArticleList, articleLists } from "../shared/reader.ts";
 import type { Source } from "../shared/sources.ts";
-import { ExploreView } from "./ExploreView.tsx";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
 import { createHttpSourcesClient } from "./httpSourcesClient.ts";
 import { LogsView } from "./LogsView.tsx";
@@ -61,6 +60,20 @@ export function App() {
 
   useEffect(() => {
     fetchMe().then(setAuth);
+  }, []);
+
+  // A like in Explore adds a source, and undoing it takes it away again.
+  const sourcesRequest = useRef(0);
+  const reloadSources = useCallback(() => {
+    sourcesRequest.current += 1;
+    const request = sourcesRequest.current;
+    sourcesClient.listSources().then(
+      (loaded) => {
+        // A like and its undo can overlap: only the latest answer counts.
+        if (sourcesRequest.current === request) setSources(loaded);
+      },
+      (cause: unknown) => console.error(cause),
+    );
   }, []);
 
   const signedIn = auth.state === "signedIn";
@@ -196,12 +209,18 @@ export function App() {
           />
         )}
         {view === "explore" && (
-          <ExploreView
+          <ReadingView
+            client={client}
+            list="explore"
             banner={<PreviewBanner />}
             menuButton={menuButton}
-            onFollowed={() =>
-              sourcesClient.listSources().then(setSources, (cause: unknown) => console.error(cause))
-            }
+            active={!sourcesOpen}
+            outbox={outbox}
+            onRatingSent={reloadSources}
+            selectedId={nav.articleId}
+            onOpen={openArticle}
+            onAdvance={replaceArticle}
+            onClose={closeArticle}
           />
         )}
         {view === "logs" && <LogsView banner={<PreviewBanner />} menuButton={menuButton} />}

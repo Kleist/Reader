@@ -26,6 +26,7 @@ import {
   joinsSeries,
   type ThreadCandidate,
 } from "../shared/threads.ts";
+import { followSourceOf, unfollowSourceOf } from "./explore/follow.ts";
 import { latestModel } from "./ranking/train.ts";
 
 /**
@@ -77,6 +78,9 @@ const latestGesture = sql<string | null>`(
   where ${feedbackEvents.articleId} = ${articles.id}
   order by ${feedbackEvents.id} desc limit 1
 )::text`;
+
+/** SQL condition: never rated, or the latest rating was undone. */
+export const isUnrated = sql<boolean>`coalesce(${latestGesture}, 'undo') = 'undo'`;
 
 /** Columns every headline carries. Needs `sources` and `article_embeddings` joined. */
 function headlineColumns(model: Model) {
@@ -241,11 +245,16 @@ function matchesFilter({ sourceId }: ListFilter) {
  * it has no feedback, or when its latest feedback is an undo. Before there is
  * a model, and for articles not embedded yet (or embedded by another embedding
  * model than the one it was trained on), the score is 0, which leaves newest
- * first. A mailing-list thread or patch series is one card, including previously read messages so they can be uncollapsed.
+ * first. With `followed` false, from the sites on trial in Explore instead.
+ * A mailing-list thread or patch series is one card, including previously read messages so they can be uncollapsed.
  */
 export async function loadQueue(
   db: Executor,
-  { limit = QUEUE_LIMIT, ...filter }: ListFilter & { limit?: number } = {},
+  {
+    limit = QUEUE_LIMIT,
+    followed = true,
+    ...filter
+  }: ListFilter & { limit?: number; followed?: boolean } = {},
 ): Promise<ArticleCard[]> {
   const model = await latestModel(db);
   const ageDays = sql`greatest(0, extract(epoch from now() - coalesce(${articles.publishedAt}, ${articles.fetchedAt})) / 86400.0)`;
@@ -265,7 +274,8 @@ export async function loadQueue(
       .where(
         and(
           eq(sources.enabled, true),
-          sql`coalesce(${latestGesture}, 'undo') = 'undo'`,
+          eq(sources.followed, followed),
+          isUnrated,
           matchesFilter(filter),
         ),
       )
@@ -377,12 +387,12 @@ async function countQueueCards(db: Executor): Promise<SourceCount[]> {
     select 1 from ${articles} as ${sql.identifier("reply")}
     where ${reply.sourceId} = ${articles.sourceId} and ${reply.inReplyTo} = ${articles.externalId}
   )`;
-  const unrated = sql<boolean>`coalesce(${latestGesture}, 'undo') = 'undo'`;
+  const inQueue = and(eq(sources.enabled, true), eq(sources.followed, true));
   const single = await db
     .select({ sourceId: articles.sourceId, count: count() })
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
-    .where(and(eq(sources.enabled, true), unrated, isNull(articles.inReplyTo), not(hasReplies)))
+    .where(and(inQueue, isUnrated, isNull(articles.inReplyTo), not(hasReplies)))
     .groupBy(articles.sourceId);
   // Rated mails with replies are needed too: they link unrated replies to their thread.
   const mails = await db
@@ -391,13 +401,11 @@ async function countQueueCards(db: Executor): Promise<SourceCount[]> {
       externalId: articles.externalId,
       inReplyTo: articles.inReplyTo,
       title: articles.title,
-      unrated,
+      unrated: isUnrated,
     })
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
-    .where(
-      and(eq(sources.enabled, true), or(hasReplies, and(isNotNull(articles.inReplyTo), unrated))),
-    );
+    .where(and(inQueue, or(hasReplies, and(isNotNull(articles.inReplyTo), isUnrated))));
 
   const mailsBySource = new Map<number, Map<string, (typeof mails)[number]>>();
   for (const mail of mails) {
@@ -432,7 +440,8 @@ export async function loadSourceCounts(db: Executor, list: ArticleList): Promise
 
 /**
  * Stores a gesture as training data and applies what it means to the article
- * (read, saved for later). Returns false if the article does not exist.
+ * (read, saved for later). Liking an article from Explore makes its site one of
+ * the owner's sources. Returns false if the article does not exist.
  *
  * A second gesture on the same article (another tab, a retry after a lost
  * response) is stored too, not refused: the log keeps what happened, and
@@ -442,7 +451,7 @@ export async function recordFeedback(db: Executor, request: FeedbackRequest): Pr
   const feedback = feedbackFor(request.gesture);
   return db.transaction(async (tx) => {
     const [article] = await tx
-      .select({ id: articles.id })
+      .select({ id: articles.id, sourceId: articles.sourceId })
       .from(articles)
       .where(eq(articles.id, request.articleId))
       // Serializes with undoFeedback, which reads the latest event under the same lock.
@@ -451,6 +460,7 @@ export async function recordFeedback(db: Executor, request: FeedbackRequest): Pr
     await tx
       .insert(feedbackEvents)
       .values({ articleId: article.id, gesture: request.gesture, label: feedback.label });
+    if (feedback.label === 1) await followSourceOf(tx, article);
     if (feedback.markRead || feedback.readLater) {
       await tx
         .update(articles)
@@ -470,7 +480,8 @@ export async function recordFeedback(db: Executor, request: FeedbackRequest): Pr
 /**
  * Cancels an article's latest rating: appends an undo event, so training
  * treats the article as unrated, and puts it back in the queue (unread, not
- * saved for later). Ratings only come from the queue, where articles are
+ * saved for later). A site followed because of the rating goes back to Explore.
+ * Ratings only come from lists where articles are
  * unrated, so there is no earlier state to restore. Undoing an article that
  * has no rating, or whose rating is already undone, changes nothing. Returns
  * false if the article does not exist.
@@ -491,6 +502,7 @@ export async function undoFeedback(db: Executor, { articleId }: UndoRequest): Pr
       .limit(1);
     if (!latest || latest.gesture === "undo") return true;
     await tx.insert(feedbackEvents).values({ articleId: article.id, gesture: "undo", label: null });
+    await unfollowSourceOf(tx, article.id);
     await tx
       .update(articles)
       .set({ readAt: null, readLater: false })

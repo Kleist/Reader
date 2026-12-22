@@ -1,5 +1,5 @@
 {
-  "id": "46669984-a78c-483d-a02e-8f0e0b4be2de",
+  "id": "ea3069e9-bf56-4ac1-ab51-f9fff3cee80c",
   "prevId": "8119c4be-dfb1-4aad-ac85-a1f1b1cf379b",
   "version": "7",
   "dialect": "postgresql",
@@ -230,6 +230,105 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.explored_sites": {
+      "name": "explored_sites",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "bigserial",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "site": {
+          "name": "site",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "explore_reason",
+          "typeSchema": "public",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "via_title": {
+          "name": "via_title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "source_id": {
+          "name": "source_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "followed_by_article_id": {
+          "name": "followed_by_article_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checked_at": {
+          "name": "checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "explored_sites_source_id_sources_id_fk": {
+          "name": "explored_sites_source_id_sources_id_fk",
+          "tableFrom": "explored_sites",
+          "tableTo": "sources",
+          "columnsFrom": [
+            "source_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "explored_sites_followed_by_article_id_articles_id_fk": {
+          "name": "explored_sites_followed_by_article_id_articles_id_fk",
+          "tableFrom": "explored_sites",
+          "tableTo": "articles",
+          "columnsFrom": [
+            "followed_by_article_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "explored_sites_site_unique": {
+          "name": "explored_sites_site_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "site"
+          ]
+        },
+        "explored_sites_sourceId_unique": {
+          "name": "explored_sites_sourceId_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "source_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.feedback_events": {
       "name": "feedback_events",
       "schema": "",
@@ -418,6 +517,13 @@
           "notNull": true,
           "default": true
         },
+        "followed": {
+          "name": "followed",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
         "etag": {
           "name": "etag",
           "type": "text",
@@ -467,94 +573,18 @@
       "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
-    },
-    "public.suggestions": {
-      "name": "suggestions",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "bigserial",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "site": {
-          "name": "site",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "suggestion_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "suggestion_reason",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "via_title": {
-          "name": "via_title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "feed_url": {
-          "name": "feed_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "home_url": {
-          "name": "home_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "latest": {
-          "name": "latest",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "checked_at": {
-          "name": "checked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "suggestions_site_unique": {
-          "name": "suggestions_site_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "site"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
     }
   },
   "enums": {
+    "public.explore_reason": {
+      "name": "explore_reason",
+      "schema": "public",
+      "values": [
+        "random",
+        "liked",
+        "hackernews"
+      ]
+    },
     "public.gesture": {
       "name": "gesture",
       "schema": "public",
@@ -572,25 +602,6 @@
       "values": [
         "feed",
         "hackernews"
-      ]
-    },
-    "public.suggestion_reason": {
-      "name": "suggestion_reason",
-      "schema": "public",
-      "values": [
-        "random",
-        "liked",
-        "hackernews"
-      ]
-    },
-    "public.suggestion_status": {
-      "name": "suggestion_status",
-      "schema": "public",
-      "values": [
-        "open",
-        "followed",
-        "dismissed",
-        "unusable"
       ]
     }
   },

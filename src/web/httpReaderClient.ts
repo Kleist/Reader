@@ -30,6 +30,12 @@ export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(u
       if (!res.ok) throw new Error(`GET /api/queue failed: ${res.status}`);
       return queueResponseSchema.parse(await res.json()).articles;
     },
+    async fetchExplore() {
+      const res = await fetchFn("/api/explore");
+      if (res.status === 401) throw new SignedOutError();
+      if (!res.ok) throw new Error(`GET /api/explore failed: ${res.status}`);
+      return queueResponseSchema.parse(await res.json()).articles;
+    },
     async fetchReadingList(filter = {}) {
       const res = await fetchFn(listPath("/api/reading-list", filter));
       if (res.status === 401) throw new SignedOutError();

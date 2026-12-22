@@ -41,7 +41,7 @@ type Reading = { articles: FetchedArticle[]; validators: FeedValidators; postpon
  * rank on. The teaser is never lost: it can be the feed author's own remark, and the
  * page no more than a cookie wall. Articles in `upToDate` are left as they are.
  */
-async function withLinkedContent(
+export async function withLinkedContent(
   fetchFn: Fetch,
   fetched: FetchedArticle[],
   upToDate: ReadonlySet<string>,
@@ -154,7 +154,7 @@ export async function fetchSource(
 }
 
 /**
- * Fetches every enabled source, one at a time. A source that fails is logged and
+ * Fetches every enabled source the owner follows, one at a time. A source that fails is logged and
  * skipped, and keeps its old `last_fetched_at`; the others are fetched regardless.
  */
 export async function fetchAllSources(
@@ -163,7 +163,10 @@ export async function fetchAllSources(
   log: Logger,
   lookup?: HostLookup,
 ): Promise<void> {
-  const enabled = await db.select().from(sources).where(eq(sources.enabled, true));
+  const enabled = await db
+    .select()
+    .from(sources)
+    .where(and(eq(sources.enabled, true), eq(sources.followed, true)));
   let added = 0;
   let failed = 0;
   for (const source of enabled) {

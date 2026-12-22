@@ -24,8 +24,6 @@ const FEED_LINKS = ["application/rss+xml", "application/atom+xml"]
 export type FoundFeed = {
   url: string;
   title: string | null;
-  /** The site the feed says it belongs to, else the feed's own host. */
-  homeUrl: string;
   /** Newest first, never empty. */
   articles: FetchedArticle[];
 };
@@ -57,7 +55,7 @@ export async function getPublicText(
 /** `page` read as a feed, or null when it isn't one, is empty or looks abandoned. */
 function asFeed(page: Page): FoundFeed | null {
   try {
-    const { title, homeUrl, articles } = parseTitledFeed(page.text);
+    const { title, articles } = parseTitledFeed(page.text);
     const time = (article: FetchedArticle) => article.publishedAt?.getTime() ?? 0;
     const newestFirst = [...articles].sort((a, b) => time(b) - time(a));
     const [newest] = newestFirst;
@@ -66,7 +64,6 @@ function asFeed(page: Page): FoundFeed | null {
     return {
       url: page.url,
       title,
-      homeUrl: homeUrl ?? new URL("/", page.url).href,
       articles: newestFirst,
     };
   } catch {

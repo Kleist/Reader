@@ -3,12 +3,13 @@ import { eq, sql as raw } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb, type Tx } from "../../db/client.ts";
 import { inRollback } from "../../db/rollback.ts";
-import { articles, sources, suggestions } from "../../db/schema.ts";
+import { articles, exploredSites, sources } from "../../db/schema.ts";
+import type { ExploreReason } from "../../shared/explore.ts";
 import type { Fetch } from "../fetchers/http.ts";
 import type { HostLookup } from "../fetchers/publicUrl.ts";
 import { recordFeedback, undoFeedback } from "../queue.ts";
 import { SMALL_WEB_URL, sameSite } from "./candidates.ts";
-import { findSuggestions, OPEN_PER_REASON, VISITS_PER_REASON } from "./findSuggestions.ts";
+import { findSites, POSTS_PER_SITE, SITES_PER_REASON, VISITS_PER_REASON } from "./findSites.ts";
 
 const url = process.env.DATABASE_URL;
 const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }];
@@ -17,6 +18,8 @@ const feedXml = (title: string) => `<?xml version="1.0"?>
 <rss version="2.0"><channel><title>${title}</title>
 ${[1, 2, 3, 4].map((n) => `<item><title>${title} ${n}</title><link>https://posts.example/${n}</link></item>`).join("")}
 </channel></rss>`;
+
+const postHtml = `<h1>A post</h1>${"<p>The post itself, long enough to be taken for an article rather than a menu or a notice.</p>".repeat(10)}`;
 
 /**
  * The web as the tests see it: every page advertises /feed on its own host,
@@ -28,6 +31,11 @@ function web({ smallWeb = [], without = [] }: { smallWeb?: string[]; without?: s
     const target = new URL(String(input));
     requested.push(target.href);
     if (target.href === SMALL_WEB_URL) return new Response(smallWeb.join("\n"));
+    if (target.hostname === "posts.example") {
+      return new Response(`<html><body><article>${postHtml}</article></body></html>`, {
+        headers: { "content-type": "text/html" },
+      });
+    }
     if (target.pathname === "/feed") return new Response(feedXml(target.hostname));
     if (without.includes(target.hostname)) return new Response("<html></html>");
     return new Response(
@@ -36,6 +44,10 @@ function web({ smallWeb = [], without = [] }: { smallWeb?: string[]; without?: s
   };
   return { fetchFn, requested };
 }
+
+/** Random, so Postgres can't compress it to fit an index. */
+const longText = (length: number) =>
+  Array.from({ length }, () => Math.floor(Math.random() * 36).toString(36)).join("");
 
 const quiet = { info: () => {}, error: () => {} };
 
@@ -48,14 +60,14 @@ describe("sameSite", () => {
   });
 });
 
-describe.runIf(url)("findSuggestions", () => {
+describe.runIf(url)("findSites", () => {
   const { db, sql } = createDb(url ?? "");
   afterAll(() => sql.end());
 
-  /** The suggestions of a development database would get in the way. */
+  /** The sites of a development database would get in the way. */
   const inEmptyExplore = (fn: (tx: Tx) => Promise<void>) =>
     inRollback(db, async (tx) => {
-      await tx.delete(suggestions);
+      await tx.delete(exploredSites);
       await fn(tx);
     });
 
@@ -83,10 +95,30 @@ describe.runIf(url)("findSuggestions", () => {
     return row.id;
   }
 
-  const rowsFor = (tx: Tx, reason: "random" | "liked" | "hackernews") =>
-    tx.select().from(suggestions).where(eq(suggestions.reason, reason)).orderBy(suggestions.id);
+  /** The sites looked at for a reason, with the source each one got, if any. */
+  const rowsFor = (tx: Tx, reason: ExploreReason) =>
+    tx
+      .select({
+        site: exploredSites.site,
+        viaTitle: exploredSites.viaTitle,
+        sourceId: exploredSites.sourceId,
+        title: sources.title,
+        url: sources.url,
+        followed: sources.followed,
+      })
+      .from(exploredSites)
+      .leftJoin(sources, eq(sources.id, exploredSites.sourceId))
+      .where(eq(exploredSites.reason, reason))
+      .orderBy(exploredSites.id);
 
-  it("suggests sites that liked articles link to, with a taste of each", async () => {
+  const postsOf = (tx: Tx, sourceId: number | null | undefined) =>
+    tx
+      .select({ id: articles.id, title: articles.title, contentHtml: articles.contentHtml })
+      .from(articles)
+      .where(eq(articles.sourceId, sourceId ?? 0))
+      .orderBy(articles.id);
+
+  it("finds sites that liked articles link to, with their newest posts", async () => {
     await inEmptyExplore(async (tx) => {
       const html = `<a href="https://own.example/more">own</a> <a href="https://github.com/x/y">code</a>
         <a class="x" href='https://www.friend.example/unsubscribe/token?a=1'>friend</a> <a href="/x">rel</a>`;
@@ -108,28 +140,32 @@ describe.runIf(url)("findSuggestions", () => {
       await undoFeedback(tx, { articleId: undone });
 
       const { fetchFn, requested } = web();
-      await findSuggestions(tx, fetchFn, quiet, publicLookup);
+      await findSites(tx, fetchFn, quiet, publicLookup);
 
       // The link itself is never opened.
       expect(requested).toEqual([
         SMALL_WEB_URL,
         "https://www.friend.example/",
         "https://www.friend.example/feed",
+        ...[1, 2, 3].map((n) => `https://posts.example/${n}`),
       ]);
       const rows = await rowsFor(tx, "liked");
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({
         site: "friend.example",
-        status: "open",
         viaTitle: "Liked one",
         title: "www.friend.example",
-        feedUrl: "https://www.friend.example/feed",
+        url: "https://www.friend.example/feed",
+        followed: false,
       });
-      expect(rows[0]?.latest).toHaveLength(3);
+      const posts = await postsOf(tx, rows[0]?.sourceId);
+      expect(posts).toHaveLength(POSTS_PER_SITE);
+      // The feed has only headlines, so the posts' own pages are read.
+      expect(posts[0]?.contentHtml).toContain("The post itself");
     });
   });
 
-  it("suggests Hacker News sites, liked ones first, and none that are disliked", async () => {
+  it("finds Hacker News sites, liked ones first, and none that are disliked", async () => {
     await inEmptyExplore(async (tx) => {
       for (const [host, gesture] of [
         ["once", null],
@@ -141,7 +177,7 @@ describe.runIf(url)("findSuggestions", () => {
         const articleId = await addArticle(tx, "hackernews", { url: `https://${host}.example/a` });
         if (gesture) await recordFeedback(tx, { articleId, gesture });
       }
-      await findSuggestions(tx, web().fetchFn, quiet, publicLookup);
+      await findSites(tx, web().fetchFn, quiet, publicLookup);
       expect((await rowsFor(tx, "hackernews")).map((row) => row.site)).toEqual([
         "liked.example",
         "twice.example",
@@ -153,46 +189,47 @@ describe.runIf(url)("findSuggestions", () => {
   it("picks at random from the directory, without any taste to go by", async () => {
     await inEmptyExplore(async (tx) => {
       const { fetchFn } = web({ smallWeb: ["https://stranger.example/feed"] });
-      await findSuggestions(tx, fetchFn, quiet, publicLookup);
+      await findSites(tx, fetchFn, quiet, publicLookup);
       expect(await rowsFor(tx, "random")).toMatchObject([
-        { site: "stranger.example", status: "open", viaTitle: null },
+        { site: "stranger.example", followed: false, viaTitle: null },
       ]);
     });
   });
 
-  it("does not suggest a followed site, or revisit one it knows", async () => {
+  it("does not look at a followed site, or revisit one it knows", async () => {
     await inEmptyExplore(async (tx) => {
       await tx
         .insert(sources)
         .values({ kind: "feed", title: "f", url: "https://feeds.followed.example/rss" });
       await addArticle(tx, "hackernews", { url: "https://followed.example/a" });
       await addArticle(tx, "hackernews", { url: "https://feedless.example/a" });
-      await addArticle(tx, "hackernews", { url: "https://dismissed.example/a" });
-      await tx.insert(suggestions).values({
-        site: "dismissed.example",
-        status: "dismissed",
-        reason: "liked",
-        title: "Dismissed",
-      });
+      await addArticle(tx, "hackernews", { url: "https://rated.example/a" });
+      const [rated] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "r", url: "https://elsewhere.example/r", followed: false })
+        .returning({ id: sources.id });
+      await tx
+        .insert(exploredSites)
+        .values({ site: "rated.example", reason: "liked", sourceId: rated?.id });
 
       const { fetchFn, requested } = web({ without: ["feedless.example"] });
-      await findSuggestions(tx, fetchFn, quiet, publicLookup);
+      await findSites(tx, fetchFn, quiet, publicLookup);
       expect(await rowsFor(tx, "hackernews")).toMatchObject([
-        { site: "feedless.example", status: "unusable", feedUrl: null },
+        { site: "feedless.example", sourceId: null },
       ]);
       const visits = () => requested.filter((target) => target !== SMALL_WEB_URL).length;
       const before = visits();
-      await findSuggestions(tx, fetchFn, quiet, publicLookup);
+      await findSites(tx, fetchFn, quiet, publicLookup);
       expect(visits()).toBe(before);
 
       // Some days later the site gets another chance.
       await tx
-        .update(suggestions)
+        .update(exploredSites)
         .set({ checkedAt: new Date(Date.now() - 8 * 86_400_000) })
-        .where(eq(suggestions.site, "feedless.example"));
-      await findSuggestions(tx, web().fetchFn, quiet, publicLookup);
+        .where(eq(exploredSites.site, "feedless.example"));
+      await findSites(tx, web().fetchFn, quiet, publicLookup);
       expect(await rowsFor(tx, "hackernews")).toMatchObject([
-        { site: "feedless.example", status: "open" },
+        { site: "feedless.example", followed: false },
       ]);
     });
   });
@@ -202,14 +239,62 @@ describe.runIf(url)("findSuggestions", () => {
       const hosts = Array.from({ length: 3 * VISITS_PER_REASON }, (_, i) => `site${i}.example`);
       for (const host of hosts) await addArticle(tx, "hackernews", { url: `https://${host}/a` });
       const feedless = web({ without: hosts });
-      await findSuggestions(tx, feedless.fetchFn, quiet, publicLookup);
+      await findSites(tx, feedless.fetchFn, quiet, publicLookup);
       expect(await rowsFor(tx, "hackernews")).toHaveLength(VISITS_PER_REASON);
 
       const { fetchFn } = web();
-      await findSuggestions(tx, fetchFn, quiet, publicLookup);
-      await findSuggestions(tx, fetchFn, quiet, publicLookup);
-      const open = (await rowsFor(tx, "hackernews")).filter((row) => row.status === "open");
-      expect(open).toHaveLength(OPEN_PER_REASON);
+      await findSites(tx, fetchFn, quiet, publicLookup);
+      await findSites(tx, fetchFn, quiet, publicLookup);
+      const open = (await rowsFor(tx, "hackernews")).filter((row) => row.sourceId !== null);
+      expect(open).toHaveLength(SITES_PER_REASON);
+    });
+  });
+
+  it("makes room for another site once a site's posts are all rated", async () => {
+    await inEmptyExplore(async (tx) => {
+      const { fetchFn } = web();
+      const found = async () => {
+        await findSites(tx, fetchFn, quiet, publicLookup);
+        return (await rowsFor(tx, "hackernews")).length;
+      };
+      for (let i = 0; i < 3 * SITES_PER_REASON; i++) {
+        await addArticle(tx, "hackernews", { url: `https://site${i}.example/a` });
+      }
+      expect(await found()).toBe(SITES_PER_REASON);
+      const [first, second] = await rowsFor(tx, "hackernews");
+      const [post, ...others] = await postsOf(tx, first?.sourceId);
+      if (!post) throw new Error("no post");
+      await recordFeedback(tx, { articleId: post.id, gesture: "swipeLeft" });
+      expect(await found()).toBe(SITES_PER_REASON);
+      for (const { id } of others) {
+        await recordFeedback(tx, { articleId: id, gesture: "swipeLeft" });
+      }
+      expect(await found()).toBe(SITES_PER_REASON + 1);
+      // So does a site that is followed, whatever it still has unrated.
+      const [liked] = await postsOf(tx, second?.sourceId);
+      if (!liked) throw new Error("no post");
+      await recordFeedback(tx, { articleId: liked.id, gesture: "love" });
+      expect(await found()).toBe(SITES_PER_REASON + 2);
+    });
+  });
+
+  it("does not add a feed twice when another host name leads to it", async () => {
+    await inEmptyExplore(async (tx) => {
+      await addArticle(tx, "hackernews", { url: "https://alias.example/a" });
+      await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "f", url: "https://main.example/feed" });
+      const { fetchFn } = web();
+      const aliased: Fetch = async (input, init) =>
+        new URL(String(input)).hostname === "alias.example"
+          ? new Response(
+              `<link rel="alternate" type="application/rss+xml" href="https://main.example/feed">`,
+            )
+          : fetchFn(input, init);
+      await findSites(tx, aliased, quiet, publicLookup);
+      expect(await rowsFor(tx, "hackernews")).toMatchObject([
+        { site: "alias.example", sourceId: null },
+      ]);
     });
   });
 
@@ -223,7 +308,7 @@ describe.runIf(url)("findSuggestions", () => {
         String(input) === "https://broken.example/feed"
           ? new Response(feedXml("Bro\0ken"))
           : fetchFn(input, init);
-      await findSuggestions(
+      await findSites(
         tx,
         broken,
         { ...quiet, error: (...args: unknown[]) => errors.push(args) },
@@ -237,18 +322,40 @@ describe.runIf(url)("findSuggestions", () => {
     });
   });
 
+  it("gives up on a site it can't store, and goes on with the next", async () => {
+    await inEmptyExplore(async (tx) => {
+      await addArticle(tx, "hackernews", { url: "https://fine.example/a" });
+      const { fetchFn } = web();
+      const errors: unknown[] = [];
+      const bad: Fetch = async (input, init) =>
+        String(input) === "https://bad.example/feed"
+          ? new Response(feedXml("Bad").replace("<item>", `<item><guid>${longText(20_000)}</guid>`))
+          : fetchFn(input, init);
+      // The latest story comes first.
+      await addArticle(tx, "hackernews", { url: "https://bad.example/a" });
+      const log = { ...quiet, error: (line: unknown) => errors.push(line) };
+      await findSites(tx, bad, log, publicLookup);
+      expect(errors).toEqual(["explore: a site could not be stored:"]);
+      expect(await rowsFor(tx, "hackernews")).toMatchObject([
+        { site: "bad.example", sourceId: null },
+        { site: "fine.example", followed: false },
+      ]);
+    });
+  });
+
   it("does not log what the owner reads when storing fails", async () => {
     await inEmptyExplore(async (tx) => {
       await addArticle(tx, "hackernews", { url: "https://private.example/a" });
       // Makes the insert, and only the insert, fail.
-      await tx.execute(raw`alter table suggestions drop column title`);
+      await tx.execute(raw`alter table articles drop column author`);
       const logged: string[] = [];
       const log = { ...quiet, error: (...args: unknown[]) => logged.push(format(...args)) };
       await tx
-        .transaction((nested) => findSuggestions(nested, web().fetchFn, log, publicLookup))
+        .transaction((nested) => findSites(nested, web().fetchFn, log, publicLookup))
         .catch(() => {});
-      expect(logged.join("\n")).toContain("hackernews suggestions failed");
-      expect(logged.join("\n")).not.toContain("private.example/feed");
+      expect(logged.join("\n")).toContain("a site could not be stored");
+      expect(logged.join("\n")).not.toContain("private.example");
+      expect(logged.join("\n")).not.toContain("posts.example");
     });
   });
 
@@ -260,8 +367,8 @@ describe.runIf(url)("findSuggestions", () => {
       const down: Fetch = async (input, init) =>
         String(input) === SMALL_WEB_URL ? new Response("", { status: 503 }) : fetchFn(input, init);
       const log = { ...quiet, error: (line: unknown) => errors.push(line) };
-      await findSuggestions(tx, down, log, publicLookup);
-      expect(errors).toEqual(["explore: looking for random suggestions failed:"]);
+      await findSites(tx, down, log, publicLookup);
+      expect(errors).toEqual(["explore: looking for random sites failed:"]);
       expect(await rowsFor(tx, "hackernews")).toHaveLength(1);
     });
   });

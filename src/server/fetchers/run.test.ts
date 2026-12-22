@@ -25,6 +25,7 @@ describe.runIf(url)("fetchAllSources", () => {
           { kind: "feed", title: "Broken", url: "https://broken.example.com/feed" },
           { kind: "feed", title: "Working", url: "https://blog.example.org/feed" },
           { kind: "feed", title: "Off", url: "https://off.example.com/feed", enabled: false },
+          { kind: "feed", title: "Trial", url: "https://trial.example.com/feed", followed: false },
         ])
         .returning({ id: sources.id });
       const ids = rows.map((r) => r.id);
@@ -41,6 +42,7 @@ describe.runIf(url)("fetchAllSources", () => {
       await fetchAllSources(tx, fetchFn, log, publicLookup);
 
       expect(requested).not.toContain("https://off.example.com/feed");
+      expect(requested).not.toContain("https://trial.example.com/feed");
       expect(log.error).toHaveBeenCalledWith(
         `fetch: source ${brokenId} failed:`,
         expect.any(Error),
@@ -55,7 +57,7 @@ describe.runIf(url)("fetchAllSources", () => {
         .from(sources)
         .where(inArray(sources.id, ids))
         .orderBy(sources.id);
-      expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false]);
+      expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false, false]);
     });
   });
 

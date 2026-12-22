@@ -59,13 +59,6 @@ describe("findFeed", () => {
     expect(found?.url).toBe("https://blog.example/feed");
   });
 
-  it("knows the site a feed on a shared host belongs to", async () => {
-    const xml = rss("Blog", now).replace("<title>", "<link>https://home.example/</link><title>");
-    const { fetchFn } = site({ "https://feeds.example/blog": xml });
-    const found = await findFeed(fetchFn, "https://feeds.example/blog", publicLookup);
-    expect(found?.homeUrl).toBe("https://home.example/");
-  });
-
   it("falls back to the front page", async () => {
     const { fetchFn } = site({
       "https://blog.example/post": page(),

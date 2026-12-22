@@ -9,6 +9,7 @@ import {
   type UpdateSourceRequest,
   updateSourceRequestSchema,
 } from "../shared/sources.ts";
+import { keepSource } from "./explore/follow.ts";
 
 const sourceColumns = {
   id: sources.id,
@@ -41,16 +42,20 @@ function isUniqueViolation(error: unknown): boolean {
   return false;
 }
 
-/** Lists all sources, enabled first, then alphabetically by title. */
+/** Lists the sources the owner follows, enabled first, then alphabetically by title. */
 export async function listSources(db: Executor): Promise<Source[]> {
   const rows = await db
     .select(sourceColumns)
     .from(sources)
+    .where(eq(sources.followed, true))
     .orderBy(desc(sources.enabled), asc(sources.title), asc(sources.id));
   return rows.map(toSource);
 }
 
-/** Creates a source. Returns "duplicate" when a feed URL already exists. */
+/**
+ * Creates a source, or follows the one Explore already made for that feed.
+ * Returns "duplicate" when the owner follows the feed URL already.
+ */
 export async function createSource(
   db: Executor,
   request: CreateSourceRequest,
@@ -62,7 +67,11 @@ export async function createSource(
       title: request.title,
       url: request.kind === "feed" ? request.url : null,
     })
-    .onConflictDoNothing({ target: sources.url })
+    .onConflictDoUpdate({
+      target: sources.url,
+      set: { followed: true, title: request.title },
+      setWhere: eq(sources.followed, false),
+    })
     .returning(sourceColumns);
   if (!row) return "duplicate";
   return toSource(row);
@@ -107,6 +116,7 @@ export async function updateSource(
         .where(eq(sources.id, id))
         .returning(sourceColumns);
       if (!updated) return { status: "not_found" };
+      await keepSource(tx, id);
       return { status: "ok", source: toSource(updated) };
     });
   } catch (error) {

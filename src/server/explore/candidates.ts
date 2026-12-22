@@ -1,7 +1,7 @@
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articles, feedbackEvents, sources } from "../../db/schema.ts";
-import type { SuggestionReason } from "../../shared/explore.ts";
+import type { ExploreReason } from "../../shared/explore.ts";
 import type { Fetch } from "../fetchers/http.ts";
 import type { HostLookup } from "../fetchers/publicUrl.ts";
 import { httpUrl } from "../fetchers/url.ts";
@@ -11,7 +11,7 @@ import { getPublicText } from "./findFeed.ts";
 export type Candidate = {
   site: string;
   url: string;
-  reason: SuggestionReason;
+  reason: ExploreReason;
   viaTitle: string | null;
 };
 

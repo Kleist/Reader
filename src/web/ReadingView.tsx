@@ -24,6 +24,8 @@ import { isForOtherUse, shortcutFor } from "./shortcuts.ts";
 
 type Props = {
   client: ReaderClient;
+  /** Which articles: those of the owner's sources, or those of sites Explore found. */
+  list?: "queue" | "explore";
   /** Optional banner rendered above the header, such as the PR preview indicator. */
   banner?: ReactNode;
   /** Optional burger menu button, shown in the header. */
@@ -46,6 +48,22 @@ type Props = {
   onAdvance: (articleId: number | null) => void;
   /** Back from the open article to the list. */
   onClose: () => void;
+};
+
+/** What the two lists say about themselves. */
+const listTexts = {
+  queue: {
+    heading: "Queue",
+    hint: "Swipe right to like and save for later, or left if you don't like it.",
+    emptyHeading: "All caught up",
+    empty: "No more articles in the queue.",
+  },
+  explore: {
+    heading: "Explore",
+    hint: "Posts from sites you don't follow. Swipe right to like and save for later, which also adds the site to your sources, or left if you don't like it.",
+    emptyHeading: "Nothing new right now",
+    empty: "Reader looks for new sites each time it fetches your sources.",
+  },
 };
 
 const QUEUE_ROW_LABELS: RowSwipeLabels = { right: "Like", left: "Nope" };
@@ -73,11 +91,12 @@ function describe(gesture: Gesture): string {
 }
 
 /**
- * The triage view: the queue as a list, best first. An opened article is
+ * The triage view: the queue, or Explore, as a list, best first. An opened article is
  * rated with a gesture, which moves on to the next one in the list.
  */
 export function ReadingView({
   client,
+  list = "queue",
   banner,
   menuButton,
   active = true,
@@ -118,11 +137,11 @@ export function ReadingView({
     if (loading.current) return;
     const request = Symbol();
     loading.current = request;
-    // A new list waits for pending ratings and undos, so it has them applied. More articles for
+    // A new or empty list waits for pending ratings and undos, so it has them applied. More articles for
     // the current one don't wait: on a slow connection the queue would run dry meanwhile.
-    const ready = queueRef.current === null ? outbox.current : Promise.resolve();
+    const ready = !queueRef.current?.length ? outbox.current : Promise.resolve();
     ready
-      .then(() => client.fetchQueue({ sourceId }))
+      .then(() => (list === "explore" ? client.fetchExplore() : client.fetchQueue({ sourceId })))
       .then(
         (articles) => {
           if (loading.current !== request) return;
@@ -149,7 +168,7 @@ export function ReadingView({
           setProblem(problemFrom(cause, "Could not load articles."));
         },
       );
-  }, [client, outbox, sourceId]);
+  }, [client, list, outbox, sourceId]);
 
   // Another filter is another list: start over, and ignore the answer still on its way for the
   // old one. Ratings of this visit stay undoable, and an undone article shows on top whatever
@@ -170,6 +189,11 @@ export function ReadingView({
     if (left === undefined || left === REFILL_AT || left === 0) refill();
   }, [left, refill]);
 
+  // An empty list may have filled up while another view was shown: a like in Explore adds to the queue.
+  useEffect(() => {
+    if (active && queueRef.current?.length === 0) refill();
+  }, [active, refill]);
+
   const send = useCallback(
     (request: () => Promise<void>) => {
       const sent = outbox.current.then(request);
@@ -189,9 +213,9 @@ export function ReadingView({
       let advancedTo: number | null | undefined;
       if (selectedIdRef.current === article.id) {
         // Move on to the article after it in the list, or back to the list after the last.
-        const list = queueRef.current ?? [];
-        const index = list.findIndex((a) => a.id === article.id);
-        const next = list
+        const items = queueRef.current ?? [];
+        const index = items.findIndex((a) => a.id === article.id);
+        const next = items
           .slice(index + 1)
           .find((a) => !unreadArticleIds(a).every((id) => rated.current.has(id)));
         advancedTo = next?.id ?? null;
@@ -199,7 +223,10 @@ export function ReadingView({
         onAdvance(advancedTo);
       }
       setQueue((q) => q?.filter((a) => a.id !== article.id) ?? null);
-      setAnnouncement(`${describe(gesture)}: ${article.title}`);
+      const follows = list === "explore" && feedbackFor(gesture).label === 1;
+      setAnnouncement(
+        `${describe(gesture)}: ${article.title}${follows ? `. ${article.sourceTitle} is now one of your sources.` : ""}`,
+      );
       const rating: Rating = { article, ids };
       history.current.push(rating);
       send(async () => {
@@ -227,7 +254,7 @@ export function ReadingView({
       });
       setCanUndo(true);
     },
-    [client, send, onAdvance],
+    [client, list, send, onAdvance],
   );
 
   /** Takes back the latest rating of this visit; repeat to go further back. */
@@ -281,6 +308,7 @@ export function ReadingView({
     selectedId === null ? -1 : (queue?.findIndex((a) => a.id === selectedId) ?? -1);
   const current = selectedIndex >= 0 ? queue?.[selectedIndex] : undefined;
   const showCard = current !== undefined;
+  const texts = listTexts[list];
 
   // An entry naming an article that has left the queue (reload, Forward): show the list.
   useEffect(() => {
@@ -339,7 +367,7 @@ export function ReadingView({
                 onClick={onClose}
                 className="rounded-md px-2 py-1 text-sm font-medium text-gray-200 hover:bg-gray-800 hover:text-white"
               >
-                <span aria-hidden="true">←</span> Queue
+                <span aria-hidden="true">←</span> {texts.heading}
               </button>
             </>
           ) : (
@@ -400,25 +428,23 @@ export function ReadingView({
         <main className="flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto flex min-h-full max-w-2xl flex-col px-4 py-6">
             <div className="flex items-center justify-between gap-4">
-              <h2 className="text-xl font-semibold text-gray-50">Queue</h2>
+              <h2 className="text-xl font-semibold text-gray-50">{texts.heading}</h2>
               {sourceFilter}
             </div>
             {queue === null ? (
               !problem && <p className="p-6 text-center text-gray-400">Loading…</p>
             ) : queue.length === 0 ? (
               <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-                <h3 className="text-xl font-semibold">All caught up</h3>
+                <h3 className="text-xl font-semibold">{texts.emptyHeading}</h3>
                 <p className="mt-2 text-gray-400">
                   {sourceId === undefined
-                    ? "No more articles in the queue."
+                    ? texts.empty
                     : "No more articles from this source in the queue."}
                 </p>
               </div>
             ) : (
               <>
-                <p className="mt-1 text-xs text-gray-400">
-                  Swipe right to like and save for later, or left if you don't like it.
-                </p>
+                <p className="mt-1 text-xs text-gray-400">{texts.hint}</p>
                 <ul className="mt-4 divide-y divide-gray-800 border-t border-gray-800">
                   {queue.map((article) => (
                     <ArticleRow

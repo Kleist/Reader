@@ -86,14 +86,13 @@ export function parseFeed(xml: string): FetchedArticle[] {
   return parseTitledFeed(xml).articles;
 }
 
-/** Like parseFeed, with the feed's own title and the site it says it belongs to, if any. */
+/** Like parseFeed, with the feed's own title, if any. */
 export function parseTitledFeed(xml: string): {
   title: string | null;
-  homeUrl: string | null;
   articles: FetchedArticle[];
 } {
-  const { title, link, items } = readFeed(xml);
-  return { title: title?.trim() || null, homeUrl: httpUrl(link), articles: toArticles(items) };
+  const { title, items } = readFeed(xml);
+  return { title: title?.trim() || null, articles: toArticles(items) };
 }
 
 function toArticles(items: FeedItem[]): FetchedArticle[] {
@@ -115,7 +114,6 @@ function toArticles(items: FeedItem[]): FetchedArticle[] {
 /** The fields Reader needs, from whichever feed format the document is. */
 function readFeed(xml: string): {
   title: string | undefined;
-  link: string | undefined;
   items: FeedItem[];
 } {
   const parsed = parseFeedXml(xml);
@@ -123,7 +121,6 @@ function readFeed(xml: string): {
     case "rss":
       return {
         title: parsed.feed.title,
-        link: parsed.feed.link,
         items: (parsed.feed.items ?? []).map((item) => ({
           id: item.guid?.value,
           title: item.title,
@@ -136,7 +133,6 @@ function readFeed(xml: string): {
     case "rdf":
       return {
         title: parsed.feed.title,
-        link: parsed.feed.link,
         items: (parsed.feed.items ?? []).map((item) => ({
           id: item.rdf?.about,
           title: item.title,
@@ -149,7 +145,6 @@ function readFeed(xml: string): {
     case "atom":
       return {
         title: parsed.feed.title?.value,
-        link: parsed.feed.links?.find((link) => (link.rel ?? "alternate") === "alternate")?.href,
         items: (parsed.feed.entries ?? []).map((entry) => ({
           id: entry.id,
           inReplyTo: entry.thr?.inReplyTos?.[0]?.ref?.trim() || undefined,
