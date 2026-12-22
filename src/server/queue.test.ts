@@ -532,4 +532,153 @@ describe.runIf(url)("reading queue", () => {
     });
     expect(undo.status).toBe(401);
   });
+
+  it("groups replies onto their patch card while keeping patch-series emails separate", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "lkml-series");
+      const [cover, patch1, patch2, reply1, reply2] = await tx
+        .insert(articles)
+        .values([
+          {
+            sourceId: source,
+            externalId: "series-0",
+            title: "[PATCH 0/2] Series cover",
+            publishedAt: new Date("2099-05-01T10:00:00Z"),
+          },
+          {
+            sourceId: source,
+            externalId: "series-1",
+            inReplyTo: "series-0",
+            title: "[PATCH 1/2] First patch",
+            publishedAt: new Date("2099-05-01T10:01:00Z"),
+          },
+          {
+            sourceId: source,
+            externalId: "series-2",
+            inReplyTo: "series-0",
+            title: "[PATCH 2/2] Second patch",
+            publishedAt: new Date("2099-05-01T10:02:00Z"),
+          },
+          {
+            sourceId: source,
+            externalId: "series-1-re1",
+            inReplyTo: "series-1",
+            title: "Re: [PATCH 1/2] First patch",
+            publishedAt: new Date("2099-05-01T11:00:00Z"),
+          },
+          {
+            sourceId: source,
+            externalId: "series-1-re2",
+            inReplyTo: "series-1-re1",
+            title: "Re: [PATCH 1/2] First patch",
+            publishedAt: new Date("2099-05-01T12:00:00Z"),
+          },
+        ])
+        .returning({ id: articles.id });
+      if (!cover || !patch1 || !patch2 || !reply1 || !reply2) throw new Error("missing articles");
+
+      const queue = await loadQueue(tx, 10);
+      const mine = queue.filter((a) => a.sourceTitle === "lkml-series");
+      expect(mine.map((a) => a.title)).toEqual([
+        "[PATCH 1/2] First patch",
+        "[PATCH 2/2] Second patch",
+        "[PATCH 0/2] Series cover",
+      ]);
+      expect(mine[0]?.messages?.map((m) => m.id)).toEqual([patch1.id, reply1.id, reply2.id]);
+      expect(mine[1]?.messages).toBeUndefined();
+      expect(mine[2]?.messages).toBeUndefined();
+    });
+  });
+
+  it("includes a previously read patch as read: true when a new reply arrives", async () => {
+    await inRollback(db, async (tx) => {
+      const source = await addSource(tx, "lkml-read-parent");
+      const [patch1, reply] = await tx
+        .insert(articles)
+        .values([
+          {
+            sourceId: source,
+            externalId: "read-patch-1",
+            title: "[PATCH 1/2] Widget fix",
+            publishedAt: new Date("2099-06-01T10:00:00Z"),
+          },
+          {
+            sourceId: source,
+            externalId: "read-patch-1-reply",
+            inReplyTo: "read-patch-1",
+            title: "Re: [PATCH 1/2] Widget fix",
+            publishedAt: new Date("2099-06-01T11:00:00Z"),
+          },
+        ])
+        .returning({ id: articles.id });
+      if (!patch1 || !reply) throw new Error("missing articles");
+
+      await recordFeedback(tx, { articleId: patch1.id, gesture: "scrolledToEnd" });
+
+      const queue = await loadQueue(tx, 10);
+      const mine = queue.filter((a) => a.sourceTitle === "lkml-read-parent");
+      expect(mine).toHaveLength(1);
+      expect(mine[0]?.id).toBe(reply.id);
+      expect(mine[0]?.messages?.map((m) => ({ id: m.id, read: m.read }))).toEqual([
+        { id: patch1.id, read: true },
+        { id: reply.id, read: false },
+      ]);
+
+      await recordFeedback(tx, { articleId: reply.id, gesture: "scrolledToEnd" });
+      const after = await loadQueue(tx, 10);
+      expect(after.filter((a) => a.sourceTitle === "lkml-read-parent")).toHaveLength(0);
+    });
+  });
+
+  it("keeps threads isolated across sources even with identical externalId and inReplyTo", async () => {
+    await inRollback(db, async (tx) => {
+      const sourceA = await addSource(tx, "lkml-src-a");
+      const sourceB = await addSource(tx, "lkml-src-b");
+      const [aRoot, aRe1, aRe2, bRoot, bRe] = await tx
+        .insert(articles)
+        .values([
+          {
+            sourceId: sourceA,
+            externalId: "shared-id-1",
+            title: "[PATCH] Source A patch",
+            publishedAt: new Date("2099-07-01T10:00:00Z"),
+          },
+          {
+            sourceId: sourceA,
+            externalId: "shared-re-1",
+            inReplyTo: "shared-id-1",
+            title: "Re: [PATCH] Source A patch",
+            publishedAt: new Date("2099-07-01T11:00:00Z"),
+          },
+          {
+            sourceId: sourceA,
+            externalId: "shared-re-2",
+            inReplyTo: "shared-id-1",
+            title: "Re: [PATCH] Source A patch",
+            publishedAt: new Date("2099-07-01T12:00:00Z"),
+          },
+          {
+            sourceId: sourceB,
+            externalId: "shared-id-1",
+            title: "[PATCH] Source B patch",
+            publishedAt: new Date("2099-07-01T10:05:00Z"),
+          },
+          {
+            sourceId: sourceB,
+            externalId: "shared-re-1",
+            inReplyTo: "shared-id-1",
+            title: "Re: [PATCH] Source B patch",
+            publishedAt: new Date("2099-07-01T11:05:00Z"),
+          },
+        ])
+        .returning({ id: articles.id });
+      if (!aRoot || !aRe1 || !aRe2 || !bRoot || !bRe) throw new Error("missing articles");
+
+      const queue = await loadQueue(tx, 10);
+      const cardA = queue.find((a) => a.sourceTitle === "lkml-src-a");
+      const cardB = queue.find((a) => a.sourceTitle === "lkml-src-b");
+      expect(cardA?.messages?.map((m) => m.id)).toEqual([aRoot.id, aRe1.id, aRe2.id]);
+      expect(cardB?.messages?.map((m) => m.id)).toEqual([bRoot.id, bRe.id]);
+    });
+  });
 });

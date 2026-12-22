@@ -13,6 +13,7 @@ import {
   type ArticleHeadline,
   type ReaderClient,
   SignedOutError,
+  unreadArticleIds,
 } from "../shared/reader.ts";
 import { ArticleRow, type RowSwipeLabels } from "./ArticleRow.tsx";
 import type { SwipeGesture } from "./gestures.ts";
@@ -49,7 +50,7 @@ const REFILL_AT = 3;
 type Problem = { message: string; signIn?: boolean };
 
 /** A rating given in this visit, kept so it can be undone. */
-type Rating = { article: ArticleCard };
+type Rating = { article: ArticleCard; ids: number[] };
 
 function problemFrom(cause: unknown, message: string): Problem {
   console.error(cause);
@@ -111,8 +112,17 @@ export function ReadingView({
         loading.current = false;
         // Skip what is already shown, and what was rated while its feedback is still in flight.
         setQueue((q) => {
-          const shown = new Set(q?.map((a) => a.id));
-          const fresh = articles.filter((a) => !shown.has(a.id) && !rated.current.has(a.id));
+          const shownIds = new Set<number>();
+          for (const item of q ?? []) {
+            shownIds.add(item.id);
+            for (const id of unreadArticleIds(item)) shownIds.add(id);
+          }
+          const fresh = articles.filter(
+            (a) =>
+              !shownIds.has(a.id) &&
+              !unreadArticleIds(a).some((id) => shownIds.has(id)) &&
+              !unreadArticleIds(a).every((id) => rated.current.has(id)),
+          );
           return [...(q ?? []), ...fresh];
         });
       },
@@ -139,45 +149,50 @@ export function ReadingView({
 
   const rate = useCallback(
     (article: ArticleCard, gesture: Gesture) => {
+      const ids = unreadArticleIds(article).filter((id) => !rated.current.has(id));
       // Each article is rated once, even if a swipe and a scroll race.
-      if (rated.current.has(article.id)) return;
-      rated.current.add(article.id);
+      if (ids.length === 0) return;
+      for (const id of ids) rated.current.add(id);
       // The article the card moved on to, if it was open; undefined if it was rated from the list.
       let advancedTo: number | null | undefined;
       if (selectedIdRef.current === article.id) {
         // Move on to the article after it in the list, or back to the list after the last.
         const list = queueRef.current ?? [];
         const index = list.findIndex((a) => a.id === article.id);
-        const next = list.slice(index + 1).find((a) => !rated.current.has(a.id));
+        const next = list
+          .slice(index + 1)
+          .find((a) => !unreadArticleIds(a).every((id) => rated.current.has(id)));
         advancedTo = next?.id ?? null;
         selectedIdRef.current = advancedTo;
         onAdvance(advancedTo);
       }
       setQueue((q) => q?.filter((a) => a.id !== article.id) ?? null);
       setAnnouncement(`${describe(gesture)}: ${article.title}`);
-      const rating: Rating = { article };
+      const rating: Rating = { article, ids };
       history.current.push(rating);
-      send(() => client.sendFeedback({ articleId: article.id, gesture })).catch(
-        (cause: unknown) => {
-          // Already undone (and maybe rated again since): this rating no longer matters.
-          if (!history.current.includes(rating)) return;
-          setProblem(problemFrom(cause, `Could not save your rating of “${article.title}”.`));
-          // Put the article back so the rating is not lost and can be given again.
-          history.current = history.current.filter((r) => r !== rating);
-          setCanUndo(history.current.length > 0);
-          rated.current.delete(article.id);
-          setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
-          // Still on the article it moved on to: go back to this one. Elsewhere, leave the owner be.
-          if (
-            advancedTo !== undefined &&
-            advancedTo !== null &&
-            selectedIdRef.current === advancedTo
-          ) {
-            selectedIdRef.current = article.id;
-            onAdvance(article.id);
-          }
-        },
-      );
+      send(async () => {
+        for (const articleId of ids) {
+          await client.sendFeedback({ articleId, gesture });
+        }
+      }).catch((cause: unknown) => {
+        // Already undone (and maybe rated again since): this rating no longer matters.
+        if (!history.current.includes(rating)) return;
+        setProblem(problemFrom(cause, `Could not save your rating of “${article.title}”.`));
+        // Put the article back so the rating is not lost and can be given again.
+        history.current = history.current.filter((r) => r !== rating);
+        setCanUndo(history.current.length > 0);
+        for (const id of ids) rated.current.delete(id);
+        setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
+        // Still on the article it moved on to: go back to this one. Elsewhere, leave the owner be.
+        if (
+          advancedTo !== undefined &&
+          advancedTo !== null &&
+          selectedIdRef.current === advancedTo
+        ) {
+          selectedIdRef.current = article.id;
+          onAdvance(article.id);
+        }
+      });
       setCanUndo(true);
     },
     [client, send, onAdvance],
@@ -194,8 +209,8 @@ export function ReadingView({
     const rating = history.current.pop();
     setCanUndo(history.current.length > 0);
     if (!rating) return;
-    const { article } = rating;
-    rated.current.delete(article.id);
+    const { article, ids } = rating;
+    for (const id of ids) rated.current.delete(id);
     setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
     // With an article open, show the one brought back; in the list it is back on top.
     if (selectedIdRef.current !== null) {
@@ -203,7 +218,11 @@ export function ReadingView({
       onAdvance(article.id);
     }
     setAnnouncement(`Undone: ${article.title}`);
-    send(() => client.undoFeedback({ articleId: article.id })).catch((cause: unknown) => {
+    send(async () => {
+      for (const articleId of ids) {
+        await client.undoFeedback({ articleId });
+      }
+    }).catch((cause: unknown) => {
       setProblem(problemFrom(cause, `Could not undo your rating of “${article.title}”.`));
     });
   }, [client, send, onAdvance]);
