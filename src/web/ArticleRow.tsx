@@ -33,6 +33,8 @@ function foundText({ reason, viaTitle }: Found): string {
   switch (reason) {
     case "random":
       return "Picked at random";
+    case "lemmy":
+      return "Picked at random from Lemmy";
     case "liked":
       return `Linked from “${viaTitle}”, which you liked`;
     case "hackernews":

@@ -2,10 +2,11 @@ import { z } from "zod";
 
 /**
  * Where the site of a post in Explore was found. `random` comes from a public
- * directory of personal sites and knows nothing of the owner's taste, so there
- * is always a way out of the bubble.
+ * directory of personal sites and `lemmy` from the busiest communities on Lemmy.
+ * Neither knows anything of the owner's taste, so there is always a way out of
+ * the bubble.
  */
-export const exploreReasons = ["random", "liked", "hackernews"] as const;
+export const exploreReasons = ["random", "lemmy", "liked", "hackernews"] as const;
 export type ExploreReason = (typeof exploreReasons)[number];
 
 export const foundSchema = z.object({

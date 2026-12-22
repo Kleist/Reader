@@ -165,6 +165,9 @@ have unrated posts:
 - **Random:** a blind pick from Kagi Small Web, a public directory of about
   47,000 personal sites. It ignores the owner's ratings on purpose: this is
   the way out of the bubble.
+- **Lemmy:** blind picks from the 500 busiest communities on Lemmy, an open
+  Reddit-like network, as listed by lemmy.world. Reddit itself closed its feeds
+  and API in 2026. A community is followed through its own server's feed.
 - **Liked:** sites that liked articles link to, most linked first. Only their
   front page is visited, since opening the link itself could do something,
   such as unsubscribe the owner.
