@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { format } from "node:util";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createDb } from "../../db/client.ts";
@@ -53,6 +54,31 @@ describe.runIf(url)("fetchAllSources", () => {
         .where(inArray(sources.id, ids))
         .orderBy(sources.id);
       expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false]);
+    });
+  });
+
+  it("does not log article text when storing fails", async () => {
+    await inRollback(db, async (tx) => {
+      await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Blog", url: "https://blog.example.org/unstorable" });
+      // Postgres has no room for a year this late, though JavaScript does.
+      const rss = `<rss version="2.0"><channel><title>Blog</title><item><guid>1</guid>
+        <title>Private headline</title><pubDate>+275000-01-01T00:00:00.000Z</pubDate></item></channel></rss>`;
+      const fetchFn: Fetch = async (input) =>
+        String(input) === "https://blog.example.org/unstorable"
+          ? new Response(rss)
+          : new Response(null, { status: 304 });
+      const logged: string[] = [];
+      const log: Logger = {
+        info: () => {},
+        error: (...args: unknown[]) => logged.push(format(...args)),
+      };
+
+      await tx.transaction((nested) => fetchAllSources(nested, fetchFn, log)).catch(() => {});
+
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).not.toContain("Private headline");
     });
   });
 

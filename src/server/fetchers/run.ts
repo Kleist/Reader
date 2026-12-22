@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, inArray } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articles, sources } from "../../db/schema.ts";
 import { type FeedValidators, fetchFeed } from "./feed.ts";
@@ -68,7 +68,9 @@ export async function fetchAllSources(db: Executor, fetchFn: Fetch, log: Logger)
       added += await fetchSource(db, fetchFn, source);
     } catch (error) {
       failed += 1;
-      log.error(`fetch: source ${source.id} failed:`, error);
+      // Drizzle puts the query's parameters, so whole articles, in its message.
+      const reason = error instanceof DrizzleQueryError ? error.cause : error;
+      log.error(`fetch: source ${source.id} failed:`, reason);
     }
   }
   log.info(`fetch: ${enabled.length} sources, ${added} new articles, ${failed} failed`);
