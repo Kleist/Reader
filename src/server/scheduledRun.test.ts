@@ -66,6 +66,17 @@ describe.runIf(url)("createScheduledRun", () => {
     });
   });
 
+  it("looks for Explore suggestions, also without an embedding key", async () => {
+    await inRollback(db, async (tx) => {
+      const { log, errors } = recordingLog();
+      await createScheduledRun(tx, notModified, undefined, log)();
+      // The directory of sites answers 304 too, which is as far as it gets without a network.
+      expect(errors.map(([line]) => line)).toEqual([
+        "explore: looking for random suggestions failed:",
+      ]);
+    });
+  });
+
   it("logs a failed embed as an embed failure", async () => {
     await inRollback(db, async (tx) => {
       await addArticle(tx);

@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   vector,
 } from "drizzle-orm/pg-core";
+import { type SuggestionArticle, suggestionReasons } from "../shared/explore.ts";
 import { gestures } from "../shared/feedback.ts";
 
 export const sourceKind = pgEnum("source_kind", ["feed", "hackernews"]);
@@ -138,4 +139,36 @@ export const preferenceModels = pgTable("preference_models", {
   bias: doublePrecision().notNull(),
   /** Learned offset per source id, as { "<source id>": number }. */
   sourceBias: jsonb().$type<Record<string, number>>().notNull(),
+});
+
+export const suggestionReason = pgEnum("suggestion_reason", suggestionReasons);
+/** `unusable`: no feed worth following was found there, so there is nothing to show. */
+export const suggestionStatus = pgEnum("suggestion_status", [
+  "open",
+  "followed",
+  "dismissed",
+  "unusable",
+]);
+
+/**
+ * A site the Explore view looked at, one row per site. Kept after the owner
+ * has decided, so the same site is not suggested again. Private data, like
+ * `sources`: it says what the owner reads.
+ */
+export const suggestions = pgTable("suggestions", {
+  id: bigserial({ mode: "number" }).primaryKey(),
+  /** Host name without `www.`. */
+  site: text().notNull().unique(),
+  status: suggestionStatus().notNull(),
+  reason: suggestionReason().notNull(),
+  /** Title of the article that led here; null for a random pick. */
+  viaTitle: text(),
+  title: text().notNull(),
+  /** Null only when unusable, like `homeUrl`. */
+  feedUrl: text(),
+  /** The site to open in a browser, as the feed itself gives it. */
+  homeUrl: text(),
+  /** The feed's newest articles when it was found, as a taste of it. */
+  latest: jsonb().$type<SuggestionArticle[]>().notNull().default([]),
+  checkedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 });
