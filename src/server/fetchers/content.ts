@@ -20,6 +20,7 @@ const IMAGE_TYPES = new Set([
 const MAX_HTML_BYTES = 5 * 1024 * 1024;
 const MAX_REDIRECTS = 5;
 const TIMEOUT_MS = 15_000;
+const CONCURRENCY = 4;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 export type ResolvedAddress = { address: string; family: number };
@@ -314,4 +315,21 @@ export async function fetchArticleContent(
   } catch {
     return null;
   }
+}
+
+/** Fetches the article content of several pages, a few at a time, keyed by the URL asked for. */
+export async function fetchArticleContents(
+  fetchFn: Fetch,
+  urls: readonly string[],
+  lookup?: HostLookup,
+): Promise<ReadonlyMap<string, string | null>> {
+  const queue = [...new Set(urls)];
+  const contents = new Map<string, string | null>();
+  const worker = async () => {
+    for (let url = queue.shift(); url !== undefined; url = queue.shift()) {
+      contents.set(url, await fetchArticleContent(fetchFn, url, lookup));
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
+  return contents;
 }
