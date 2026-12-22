@@ -8,6 +8,7 @@ import { feedbackFor, type Gesture, gestures } from "./feedback.ts";
 export const articleHeadlineSchema = z.object({
   id: z.number().int().positive(),
   title: z.string(),
+  sourceId: z.number().int().positive(),
   sourceTitle: z.string(),
   author: z.string().nullable(),
   url: z.string().nullable(),
@@ -23,6 +24,20 @@ export const articleHeadlineSchema = z.object({
 });
 export type ArticleHeadline = z.infer<typeof articleHeadlineSchema>;
 
+/** One email inside a grouped mailing-list thread card, in chronological order. */
+export const threadMessageSchema = z.object({
+  id: z.number().int().positive(),
+  title: z.string(),
+  author: z.string().nullable(),
+  url: z.string().nullable(),
+  publishedAt: z.iso.datetime({ offset: true }).nullable(),
+  /** Untrusted HTML from the source: sanitize before rendering. */
+  contentHtml: z.string().nullable(),
+  /** True when this mail was already rated/read earlier: shown collapsed by default. */
+  read: z.boolean(),
+});
+export type ThreadMessage = z.infer<typeof threadMessageSchema>;
+
 /**
  * The client's view of the reading queue: what the reading view needs to show
  * one article and to report a gesture on it.
@@ -30,8 +45,33 @@ export type ArticleHeadline = z.infer<typeof articleHeadlineSchema>;
 export const articleCardSchema = articleHeadlineSchema.extend({
   /** Untrusted HTML from the source: sanitize before rendering. */
   contentHtml: z.string().nullable(),
+  /** Present when multiple mailing-list messages share this card, oldest first. */
+  messages: z.array(threadMessageSchema).optional(),
 });
 export type ArticleCard = z.infer<typeof articleCardSchema>;
+
+/** The unread article IDs that rating a card applies to (all unread mails in a thread, else the card itself). */
+export function unreadArticleIds(article: ArticleCard): number[] {
+  if (article.messages && article.messages.length > 0) {
+    const unread = article.messages.filter((m) => !m.read).map((m) => m.id);
+    return unread.length > 0 ? unread : [article.id];
+  }
+  return [article.id];
+}
+
+/** Query string of GET /api/queue, /api/reading-list, /api/history and /api/loved. */
+export const listQuerySchema = z.object({
+  /** Only articles from the source with this id. */
+  source: z
+    .string()
+    .regex(/^[1-9]\d*$/)
+    .transform(Number)
+    .pipe(z.number().int())
+    .optional(),
+});
+
+/** Which articles a list holds: all of them, or those from one source. */
+export type ListFilter = { sourceId?: number | undefined };
 
 /** Body of GET /api/articles/:id. */
 export const articleResponseSchema = z.object({ article: articleCardSchema });
@@ -69,11 +109,11 @@ export interface ReaderClient {
   /** One article with its full HTML, by id. */
   fetchArticle(articleId: number): Promise<ArticleCard>;
   /** Unrated articles, best first. */
-  fetchQueue(): Promise<ArticleCard[]>;
+  fetchQueue(filter?: ListFilter): Promise<ArticleCard[]>;
   /** All articles marked for read later, most likely interesting first. */
-  fetchReadingList(): Promise<ArticleHeadline[]>;
+  fetchReadingList(filter?: ListFilter): Promise<ArticleHeadline[]>;
   /** Rated articles, most recently rated first; only loved ones if `loved`. */
-  fetchHistory(options?: { loved?: boolean }): Promise<ArticleHeadline[]>;
+  fetchHistory(options?: ListFilter & { loved?: boolean }): Promise<ArticleHeadline[]>;
   sendFeedback(request: FeedbackRequest): Promise<void>;
   /** Cancels the article's latest rating, which puts it back in the queue. */
   undoFeedback(request: UndoRequest): Promise<void>;
@@ -92,9 +132,15 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
     ...article,
     rating: ratings.get(article.id) ?? null,
   });
-  const headline = ({ contentHtml: _, ...rest }: ArticleCard): ArticleHeadline => rest;
+  const headline = ({ contentHtml: _, messages: __, ...rest }: ArticleCard): ArticleHeadline =>
+    rest;
+  const knownIds = new Set(
+    articles.flatMap((article) => [article.id, ...unreadArticleIds(article)]),
+  );
+  const matches = (article: ArticleCard, { sourceId }: ListFilter) =>
+    sourceId === undefined || article.sourceId === sourceId;
   const known = (articleId: number) => {
-    if (!articles.some((article) => article.id === articleId)) {
+    if (!knownIds.has(articleId)) {
       throw new Error(`Unknown article ${articleId}`);
     }
   };
@@ -104,12 +150,20 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
       if (!article) throw new Error(`Unknown article ${articleId}`);
       return withRating(article);
     },
-    async fetchQueue() {
-      return articles.filter((article) => !ratings.has(article.id));
+    async fetchQueue(filter = {}) {
+      return articles.filter(
+        (article) =>
+          !unreadArticleIds(article).every((id) => ratings.has(id)) && matches(article, filter),
+      );
     },
-    async fetchReadingList() {
+    async fetchReadingList(filter = {}) {
       return articles
-        .filter((article) => readLater.has(article.id))
+        .filter(
+          (article) =>
+            (readLater.has(article.id) ||
+              unreadArticleIds(article).some((id) => readLater.has(id))) &&
+            matches(article, filter),
+        )
         .map((article) => headline(withRating(article)));
     },
     async fetchHistory(options = {}) {
@@ -119,7 +173,7 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
         .reverse();
       return ids.flatMap((id) => {
         const article = articles.find((item) => item.id === id);
-        return article ? [headline(withRating(article))] : [];
+        return article && matches(article, options) ? [headline(withRating(article))] : [];
       });
     },
     async sendFeedback(request) {

@@ -1,0 +1,2 @@
+ALTER TABLE "articles" ADD COLUMN "in_reply_to" text;--> statement-breakpoint
+CREATE INDEX "articles_source_in_reply_to" ON "articles" USING btree ("source_id","in_reply_to") WHERE "articles"."in_reply_to" is not null;

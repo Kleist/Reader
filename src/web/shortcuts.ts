@@ -68,7 +68,8 @@ export function isForOtherUse(target: EventTarget | null): boolean {
   if (isDialogOpen()) return true;
   return (
     target instanceof HTMLElement &&
-    (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
+    (target.isContentEditable ||
+      ["INPUT", "TEXTAREA", "SELECT", "SUMMARY"].includes(target.tagName))
   );
 }
 

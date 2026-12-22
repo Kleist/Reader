@@ -55,6 +55,8 @@ export const articles = pgTable(
       .references(() => sources.id, { onDelete: "cascade" }),
     /** Stable id from the source (feed GUID, HN item id, Message-ID). */
     externalId: text().notNull(),
+    /** Parent message id (e.g. Atom thr:in-reply-to ref) for mailing-list threading. */
+    inReplyTo: text(),
     url: text(),
     title: text().notNull(),
     author: text(),
@@ -67,6 +69,9 @@ export const articles = pgTable(
   (t) => [
     uniqueIndex("articles_source_external_id").on(t.sourceId, t.externalId),
     index("articles_unread").on(t.fetchedAt).where(sql`${t.readAt} is null`),
+    index("articles_source_in_reply_to")
+      .on(t.sourceId, t.inReplyTo)
+      .where(sql`${t.inReplyTo} is not null`),
   ],
 );
 

@@ -19,6 +19,10 @@ type Props = {
   menuButton?: ReactNode;
   /** Whether keyboard shortcuts are active (false while a dialog covers this view). */
   active?: boolean;
+  /** Show only this source's articles; undefined for all. */
+  sourceId?: number | undefined;
+  /** Control that chooses the source, shown next to the list's heading. */
+  sourceFilter?: ReactNode;
   /** The article opened from the list, or null to show the list. */
   selectedId: number | null;
   /** Opens an article from the list. */
@@ -72,6 +76,8 @@ export function ReadingListView({
   onAdvance,
   onClose,
   outbox,
+  sourceId,
+  sourceFilter,
 }: Props) {
   const [articles, setArticles] = useState<ArticleHeadline[] | null>(null);
   const [cards, setCards] = useState<ReadonlyMap<number, ArticleCard>>(() => new Map());
@@ -92,21 +98,30 @@ export function ReadingListView({
 
   useEffect(() => {
     mounted.current = true;
-    const ready = outbox?.current ?? Promise.resolve();
-    ready
-      .then(() => client.fetchReadingList())
-      .then(
-        (rows) => {
-          if (mounted.current) setArticles(rows);
-        },
-        (cause: unknown) => {
-          if (mounted.current) setProblem(problemFrom(cause, "Could not load your reading list."));
-        },
-      );
     return () => {
       mounted.current = false;
     };
-  }, [client, outbox]);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setArticles(null);
+    setProblem(null);
+    const ready = outbox?.current ?? Promise.resolve();
+    ready
+      .then(() => client.fetchReadingList({ sourceId }))
+      .then(
+        (rows) => {
+          if (!cancelled) setArticles(rows);
+        },
+        (cause: unknown) => {
+          if (!cancelled) setProblem(problemFrom(cause, "Could not load your reading list."));
+        },
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [client, outbox, sourceId]);
 
   const loadArticle = useCallback(
     (id: number): Promise<ArticleCard> => {
@@ -307,7 +322,10 @@ export function ReadingListView({
       ) : (
         <main className="flex-1 overflow-y-auto overscroll-contain">
           <div className="mx-auto max-w-2xl px-4 py-6">
-            <h2 className="text-xl font-semibold text-gray-50">Reading list</h2>
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-xl font-semibold text-gray-50">Reading list</h2>
+              {sourceFilter}
+            </div>
             {articles && articles.length > 0 && (
               <p className="mt-1 text-xs text-gray-400">
                 Swipe right to mark as read, or left for not interesting.
@@ -317,7 +335,9 @@ export function ReadingListView({
               !problem && <p className="mt-6 text-gray-400">Loading…</p>
             ) : articles.length === 0 ? (
               <div className="mt-10 text-center">
-                <p className="text-lg font-medium text-gray-200">Nothing saved yet</p>
+                <p className="text-lg font-medium text-gray-200">
+                  {sourceId === undefined ? "Nothing saved yet" : "Nothing saved from this source"}
+                </p>
                 <p className="mt-2 text-sm text-gray-400">
                   Swipe right on an article to save it for later.
                 </p>

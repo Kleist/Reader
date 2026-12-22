@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { type ArticleCard, createMemoryReaderClient } from "./reader.ts";
 
-function article(id: number): ArticleCard {
+function article(id: number, sourceId = 1): ArticleCard {
   return {
     id,
     title: `Article ${id}`,
+    sourceId,
     sourceTitle: "Example feed",
     author: null,
     url: null,
@@ -19,6 +20,16 @@ describe("createMemoryReaderClient", () => {
   it("returns the articles in their given order", async () => {
     const { client } = createMemoryReaderClient([article(2), article(1)]);
     expect((await client.fetchQueue()).map((a) => a.id)).toEqual([2, 1]);
+  });
+
+  it("filters every list by source", async () => {
+    const { client } = createMemoryReaderClient([1, 2, 3, 4].map((id) => article(id, id % 2)));
+    await client.sendFeedback({ articleId: 1, gesture: "swipeRight" });
+    await client.sendFeedback({ articleId: 2, gesture: "swipeRight" });
+    const filter = { sourceId: 1 };
+    expect((await client.fetchQueue(filter)).map((a) => a.id)).toEqual([3]);
+    expect((await client.fetchReadingList(filter)).map((a) => a.id)).toEqual([1]);
+    expect((await client.fetchHistory(filter)).map((a) => a.id)).toEqual([1]);
   });
 
   it("returns a full article by id and rejects unknown ids", async () => {

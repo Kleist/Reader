@@ -1,19 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import type { Source } from "../shared/sources.ts";
 import { ExploreView } from "./ExploreView.tsx";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
+import { createHttpSourcesClient } from "./httpSourcesClient.ts";
 import { LogsView } from "./LogsView.tsx";
 import { MenuButton, NavMenu } from "./NavMenu.tsx";
-import { useNavigation } from "./navigation.ts";
+import { useNavigation, type View } from "./navigation.ts";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
 import { RatedListView } from "./RatedListView.tsx";
 import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
+import { SourceFilter } from "./SourceFilter.tsx";
 import { SourcesDialog } from "./SourcesDialog.tsx";
 
 const meSchema = z.object({ login: z.string() });
 
 const client = createHttpReaderClient();
+const sourcesClient = createHttpSourcesClient();
 
 type Auth =
   | { state: "loading" }
@@ -38,12 +42,32 @@ export function App() {
   const { view } = nav;
   const [menuOpen, setMenuOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [sources, setSources] = useState<Source[]>([]);
+  // Each view keeps its own filter while the app is open.
+  const [filters, setFilters] = useState<Partial<Record<View, number | undefined>>>({});
   // Shared so the reading list waits for any in-flight feedback/undo before fetching.
   const outbox = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     fetchMe().then(setAuth);
   }, []);
+
+  const signedIn = auth.state === "signedIn";
+  // Loaded again when the sources dialog closes: it may have changed them.
+  useEffect(() => {
+    if (!signedIn || sourcesOpen) return;
+    let cancelled = false;
+    sourcesClient.listSources().then(
+      (loaded) => {
+        if (!cancelled) setSources(loaded);
+      },
+      // The lists work without the filter, and report a lost session themselves.
+      (cause: unknown) => console.error(cause),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [signedIn, sourcesOpen]);
 
   async function signOut(login: string) {
     try {
@@ -67,11 +91,25 @@ export function App() {
       </button>
     );
     const menuButton = <MenuButton open={menuOpen} onClick={() => setMenuOpen(true)} />;
+    const filterFor = (of: View) => ({
+      sourceId: filters[of],
+      sourceFilter: (
+        <SourceFilter
+          // The queue leaves out disabled sources; the other lists keep their articles.
+          sources={
+            of === "queue" ? sources.filter((s) => s.enabled || s.id === filters[of]) : sources
+          }
+          value={filters[of]}
+          onChange={(sourceId) => setFilters((current) => ({ ...current, [of]: sourceId }))}
+        />
+      ),
+    });
     return (
       <>
         <div className={view === "queue" ? undefined : "hidden"}>
           <ReadingView
             client={client}
+            {...filterFor("queue")}
             banner={<PreviewBanner />}
             menuButton={menuButton}
             active={view === "queue" && !sourcesOpen}
@@ -85,6 +123,7 @@ export function App() {
         {view === "reading-list" && (
           <ReadingListView
             client={client}
+            {...filterFor("reading-list")}
             banner={<PreviewBanner />}
             menuButton={menuButton}
             active={!sourcesOpen}
@@ -100,6 +139,7 @@ export function App() {
             key={view}
             client={client}
             loved={view === "loved"}
+            {...filterFor(view)}
             banner={<PreviewBanner />}
             menuButton={menuButton}
             active={!sourcesOpen}

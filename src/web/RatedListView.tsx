@@ -21,6 +21,10 @@ type Props = {
   menuButton?: ReactNode;
   /** Whether keyboard shortcuts are active (false while a dialog covers this view). */
   active?: boolean;
+  /** Show only this source's articles; undefined for all. */
+  sourceId?: number | undefined;
+  /** Control that chooses the source, shown next to the list's heading. */
+  sourceFilter?: ReactNode;
   /** The article opened from the list, or null to show the list. */
   selectedId: number | null;
   /** Opens an article from the list. */
@@ -55,6 +59,8 @@ export function RatedListView({
   onOpen,
   onClose,
   outbox,
+  sourceId,
+  sourceFilter,
 }: Props) {
   const title = loved ? "Loved" : "History";
   const [articles, setArticles] = useState<ArticleHeadline[] | null>(null);
@@ -66,8 +72,10 @@ export function RatedListView({
 
   useEffect(() => {
     let cancelled = false;
+    setArticles(null);
+    setProblem(null);
     (outbox?.current ?? Promise.resolve())
-      .then(() => client.fetchHistory({ loved }))
+      .then(() => client.fetchHistory({ loved, sourceId }))
       .then(
         (rows) => {
           if (!cancelled) setArticles(rows);
@@ -79,7 +87,7 @@ export function RatedListView({
     return () => {
       cancelled = true;
     };
-  }, [client, loved, outbox, title]);
+  }, [client, loved, outbox, sourceId, title]);
 
   useEffect(() => {
     if (selectedId === null) {
@@ -177,12 +185,16 @@ export function RatedListView({
           )
         ) : (
           <div className="mx-auto max-w-2xl px-4 py-6">
-            <h2 className="text-xl font-semibold text-gray-50">{title}</h2>
+            <div className="flex items-center justify-between gap-4">
+              <h2 className="text-xl font-semibold text-gray-50">{title}</h2>
+              {sourceFilter}
+            </div>
             {articles === null ? (
               !problem && <p className="mt-6 text-gray-400">Loading…</p>
             ) : articles.length === 0 ? (
               <p className="mt-10 text-center text-gray-400">
-                {loved ? "Nothing loved yet." : "Nothing rated yet."}
+                {loved ? "Nothing loved" : "Nothing rated"}
+                {sourceId === undefined ? " yet." : " from this source."}
               </p>
             ) : (
               <ul className="mt-4 divide-y divide-gray-800 border-t border-gray-800">

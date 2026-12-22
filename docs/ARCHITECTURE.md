@@ -9,6 +9,10 @@ Rows in a list can be swiped too. The view and the open article live in the
 browser history, so Back returns from an article to its list, and from one
 menu view to the one before.
 
+Every list can be narrowed to one source. The server filters (`?source=<id>`),
+because the queue and history responses are capped. Each view keeps its own
+filter until the app is reloaded.
+
 | Gesture           | Meaning                            |
 | ----------------- | ---------------------------------- |
 | Swipe right       | Like, and save for later           |
@@ -45,8 +49,12 @@ Most sources are RSS or Atom, handled by one generic feed fetcher:
   messages a day. `pnpm source:add lore <title> <list> <query>` builds the
   search feed URL from a list name and a public-inbox query (`s:` subject,
   `dfn:` file touched by a patch, `f:` sender, `AND`/`OR`/`NOT`); the source
-  is then an ordinary feed. Which lists and queries the owner follows is
-  private, like every other subscription, and lives only in the database.
+  is then an ordinary feed. Atom `thr:in-reply-to` refs are stored on `articles`
+  so replies group onto their patch or thread card (each patch in a series stays
+  its own card), with previously read messages and quoted replies collapsed by
+  default and unified diffs syntax-highlighted. Which lists and queries the
+  owner follows is private, like every other subscription, and lives only in
+  the database.
 
 Hacker News has its own fetcher (official API): the top 30 stories, keyed by
 item id. For link stories without inline text, it also fetches the linked page

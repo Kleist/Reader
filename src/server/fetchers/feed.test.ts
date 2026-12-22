@@ -21,6 +21,7 @@ describe("parseFeed", () => {
     expect(parseFeed(fixture("rss.xml"))).toEqual([
       {
         externalId: "example-news-1001",
+        inReplyTo: null,
         title: "Bees & flowers",
         url: "https://news.example.com/science/bees",
         author: "Ada Example",
@@ -29,6 +30,7 @@ describe("parseFeed", () => {
       },
       {
         externalId: "https://news.example.com/science/summary-only",
+        inReplyTo: null,
         title: "Summary only, no guid",
         url: "https://news.example.com/science/summary-only",
         author: "Bob Example",
@@ -42,6 +44,7 @@ describe("parseFeed", () => {
     expect(parseFeed(fixture("atom.xml"))).toEqual([
       {
         externalId: "tag:blog.example.org,2026:parser",
+        inReplyTo: null,
         title: "Writing a parser",
         url: "https://blog.example.org/posts/parser",
         author: "Carol Example",
@@ -50,6 +53,7 @@ describe("parseFeed", () => {
       },
       {
         externalId: "tag:blog.example.org,2026:thoughts",
+        inReplyTo: null,
         title: "Untitled thoughts",
         url: "https://blog.example.org/posts/thoughts",
         author: null,
@@ -64,6 +68,7 @@ describe("parseFeed", () => {
     expect(rest).toEqual([]);
     expect(message).toMatchObject({
       externalId: "urn:uuid:11111111-1111-4111-8111-111111111111",
+      inReplyTo: "urn:uuid:22222222-2222-4222-8222-222222222222",
       title: "[PATCH v2 1/2] media: widget: Add <stream> support",
       url: "https://lore.example.org/example-list/20261219-1-dev@example.org/",
       author: "Dev Example",
