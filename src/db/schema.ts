@@ -64,6 +64,8 @@ export const articles = pgTable(
     fetchedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
     readAt: timestamp({ withTimezone: true }),
     readLater: boolean().notNull().default(false),
+    /** The READER_VERSION that read this article; an older one means it is due an update. */
+    readerVersion: integer().notNull().default(0),
     /** When the stored text last changed. An embedding made before that is out of date. */
     contentChangedAt: timestamp({ withTimezone: true }),
   },

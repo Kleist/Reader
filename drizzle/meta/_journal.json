@@ -64,6 +64,13 @@
       "when": 1797972235126,
       "tag": "0008_dusty_gunslinger",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797972279339,
+      "tag": "0009_cooing_goliath",
+      "breakpoints": true
     }
   ]
 }

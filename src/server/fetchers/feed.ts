@@ -44,7 +44,7 @@ export async function fetchFeed(
 /**
  * The body as text in the feed's own encoding: the Content-Type charset, else the XML
  * declaration's, else UTF-8. `response.text()` would always assume UTF-8 and garble
- * feeds in ISO-8859-1 or Windows-1252 for good, since stored articles are never rewritten.
+ * feeds in ISO-8859-1 or Windows-1252, for good or until READER_VERSION is next raised.
  */
 export async function decodeBody(response: Response): Promise<string> {
   const bytes = new Uint8Array(await response.arrayBuffer());

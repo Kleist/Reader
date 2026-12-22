@@ -80,11 +80,27 @@ What the server logs (fetching, embedding, ranking) also stays in memory, the
 latest 1,000 lines, for the app's Logs view (`GET /api/logs`); it starts over
 on restart, and Fly's logs keep everything.
 Re-fetching inserts only new articles (unique on source and external id) and
-leaves stored ones alone, so read state survives; it only fills in a missing
-`in_reply_to`, for mails stored before those links were kept. Every request sends a
+leaves stored ones alone, so read state survives. Every request sends a
 descriptive `User-Agent`: lore.kernel.org refuses requests without one. Feeds
 are fetched with a conditional GET (the last `ETag` and `Last-Modified` are kept
 on the source), so an unchanged feed costs a 304 and no parsing.
+
+The code that reads sources has a version, `READER_VERSION` in `store.ts`, and
+each article records the one that read it. Raise it with every change that
+makes articles come out better. On its next fetch each source then brings its
+older articles up to date, once: the feed is fetched in full rather than with a
+conditional GET, and what it lists is read as if new and updated in place. An
+article that has left the feed can't be read from it again, but if only a
+teaser was stored its linked page is still read, up to 100 pages a run per
+feed. A page that fails is not tried again until the next version. Hacker News
+stories are updated only while they are among the top 30.
+
+Ratings, read and read-later state are never touched. A full text is not
+replaced by a teaser, nor at all once the article is read, rated or saved,
+since its page may have become a cookie wall; an unread one takes that risk.
+Content stripped from a read article stays stripped. An updated article is
+embedded again; if it was rated, the model learns from that the next time it
+trains.
 
 Sources can be viewed, added, edited, and enabled/disabled in the app via
 `/api/sources` behind GitHub login (there is no hard-delete, so rated articles
