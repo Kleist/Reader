@@ -112,6 +112,7 @@ export function groupThreadCards(
       cards.push({
         id: candidate.id,
         title: candidate.title,
+        sourceId: candidate.sourceId,
         sourceTitle: candidate.sourceTitle,
         author: candidate.author,
         url: candidate.url,
@@ -133,6 +134,7 @@ export function groupThreadCards(
     cards.push({
       id: newestUnread.id,
       title: rootCandidate ? root.title : cleanThreadTitle(root.title),
+      sourceId: root.sourceId,
       sourceTitle: root.sourceTitle,
       author: root.author,
       url: root.url,

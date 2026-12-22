@@ -17,6 +17,7 @@ export const syntheticArticles: readonly ArticleCard[] = [
   {
     id: 1,
     title: "A long read about tidal power",
+    sourceId: 1,
     sourceTitle: "Example Science Blog",
     author: "Alex Example",
     url: "https://example.com/tidal-power",
@@ -28,6 +29,7 @@ export const syntheticArticles: readonly ArticleCard[] = [
   {
     id: 2,
     title: "Sanitizer check: this article carries a script",
+    sourceId: 2,
     sourceTitle: "Synthetic Test Feed",
     author: null,
     url: "https://example.org/sanitizer",
@@ -39,6 +41,7 @@ export const syntheticArticles: readonly ArticleCard[] = [
   {
     id: 3,
     title: "Kort nyhed: ny cykelsti åbner i byen",
+    sourceId: 3,
     sourceTitle: "Eksempel Nyheder",
     author: null,
     url: "https://example.dk/cykelsti",
@@ -50,6 +53,7 @@ export const syntheticArticles: readonly ArticleCard[] = [
   {
     id: 4,
     title: "Show HN: A tiny text editor in 500 lines",
+    sourceId: 4,
     sourceTitle: "Hacker News",
     author: "example_user",
     url: "https://example.net/editor",
@@ -63,6 +67,7 @@ while (running) {
   {
     id: 5,
     title: "Patch series: tidy up an example driver",
+    sourceId: 5,
     sourceTitle: "Example kernel list",
     author: "Sam Sample",
     url: null,

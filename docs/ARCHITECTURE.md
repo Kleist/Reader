@@ -9,6 +9,10 @@ Rows in a list can be swiped too. The view and the open article live in the
 browser history, so Back returns from an article to its list, and from one
 menu view to the one before.
 
+Every list can be narrowed to one source. The server filters (`?source=<id>`),
+because the queue and history responses are capped. Each view keeps its own
+filter until the app is reloaded.
+
 | Gesture           | Meaning                            |
 | ----------------- | ---------------------------------- |
 | Swipe right       | Like, and save for later           |

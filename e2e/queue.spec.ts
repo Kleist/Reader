@@ -28,6 +28,22 @@ test("asks for more articles as the queue runs low", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "All caught up" })).toBeVisible();
 });
 
+test("asks for more articles while ratings are still on their way", async ({ page }) => {
+  let requests = 0;
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/queue")) requests++;
+  });
+  await page.route("**/api/feedback", () => {}); // Never answered.
+  await openFirstArticle(page);
+  await expect(page.getByRole("heading", heading(0))).toBeVisible();
+  expect(requests).toBe(1);
+  await page.getByRole("button", { name: "Don't like" }).click();
+  await expect(page.getByRole("heading", heading(1))).toBeVisible();
+  await page.getByRole("button", { name: "Don't like" }).click();
+  await expect(page.getByText("3 left")).toBeVisible();
+  await expect.poll(() => requests).toBe(2);
+});
+
 test("puts the article back when its rating is not saved", async ({ page }) => {
   await page.route("**/api/feedback", (route) => route.fulfill({ status: 500, json: {} }));
   await openFirstArticle(page);

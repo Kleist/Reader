@@ -87,6 +87,7 @@ test("renders a direct image URL inline when contentHtml is null", async ({ page
           {
             id: 99,
             title: "Direct image post",
+            sourceId: 1,
             sourceTitle: "Synthetic Image Feed",
             author: null,
             url: "https://example.com/diagram.png",
@@ -123,6 +124,7 @@ test("falls back to the empty-feed message when a direct image URL fails to load
           {
             id: 100,
             title: "Broken image post",
+            sourceId: 1,
             sourceTitle: "Synthetic Image Feed",
             author: null,
             url: "https://example.com/broken.png",
@@ -152,6 +154,7 @@ test("prefers contentHtml over a direct image article URL", async ({ page }) => 
           {
             id: 101,
             title: "Image URL with article text",
+            sourceId: 1,
             sourceTitle: "Synthetic Image Feed",
             author: null,
             url: "https://example.com/ignored.png",
@@ -179,6 +182,7 @@ test("strips inline sponsored blocks and ad embeds from article HTML", async ({ 
           {
             id: 201,
             title: "Essay with inline ad",
+            sourceId: 1,
             sourceTitle: "Synthetic Newsletter",
             author: "Alex Example",
             url: "https://example.com/essay",
