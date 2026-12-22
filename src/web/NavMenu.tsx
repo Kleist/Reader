@@ -6,6 +6,7 @@ const navItems: readonly { view: View; label: string }[] = [
   { view: "reading-list", label: "Reading list" },
   { view: "loved", label: "Loved" },
   { view: "history", label: "History" },
+  { view: "explore", label: "Explore" },
   { view: "logs", label: "Logs" },
 ];
 

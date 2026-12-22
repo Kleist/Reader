@@ -118,11 +118,36 @@ embedded. Article text is sent to Voyage, so it sees what the owner
 subscribes to, not what they swipe; the account opts out of training on it
 (SETUP.md).
 
+## Explore
+
+The ranking only sorts what the owner already follows, so Explore suggests
+sites they don't. At the end of each scheduled run, `src/server/explore/`
+tops up to five undecided suggestions of each kind:
+
+- **Random:** a blind pick from Kagi Small Web, a public directory of about
+  47,000 personal sites. It ignores the owner's ratings on purpose: this is
+  the way out of the bubble.
+- **Liked:** sites that liked articles link to, most linked first. Only their
+  front page is visited, since opening the link itself could do something,
+  such as unsubscribe the owner.
+- **Hacker News:** sites behind fetched stories, liked ones first, then those
+  that turn up most.
+
+Each candidate is visited to find a feed (`<link rel="alternate">` on the page
+or the site's front page) with a post in the last year. At most five sites of
+each kind are visited per run, behind the same private-host guard as linked
+articles, and no new one is started after two minutes. Followed feeds are
+fetched behind that guard too, as their sites were not chosen by hand.
+
+`suggestions` holds one row per site visited. Follow makes it an ordinary
+source, Not interested hides it for good, and a site without a usable feed is
+tried again after a week. Sites already followed are left out.
+
 ## Privacy
 
 The code is public; the owner's data is not.
 
-- Subscriptions, articles and feedback exist only in the database.
+- Subscriptions, suggestions, articles and feedback exist only in the database.
 - Secrets exist only as Fly and GitHub secrets.
 - Tests and previews use synthetic data, never a copy of production.
 - Single user: login with GitHub (OAuth web flow), allowlisted to the
