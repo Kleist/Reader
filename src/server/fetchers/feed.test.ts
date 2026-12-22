@@ -17,6 +17,14 @@ describe("parseTitledFeed", () => {
 });
 
 describe("parseFeed", () => {
+  it("makes a name of the address Lemmy gives for an author", () => {
+    const [article] = parseFeed(`<?xml version="1.0"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Moss</title><item>
+<title>A post</title><guid>https://lemmy.example/post/1</guid>
+<dc:creator>https://home.example/u/ann</dc:creator></item></channel></rss>`);
+    expect(article?.author).toBe("ann@home.example");
+  });
+
   it("reads RSS 2.0 items, falling back to the link as id", () => {
     expect(parseFeed(fixture("rss.xml"))).toEqual([
       {
