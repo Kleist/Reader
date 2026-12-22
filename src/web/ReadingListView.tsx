@@ -23,6 +23,8 @@ type Props = {
   sourceId?: number | undefined;
   /** Control that chooses the source, shown next to the list's heading. */
   sourceFilter?: ReactNode;
+  /** Called when a rating or undo has been sent, whether or not it was saved. */
+  onRatingSent?: () => void;
   /** The article opened from the list, or null to show the list. */
   selectedId: number | null;
   /** Opens an article from the list. */
@@ -76,6 +78,7 @@ export function ReadingListView({
   onAdvance,
   onClose,
   outbox,
+  onRatingSent,
   sourceId,
   sourceFilter,
 }: Props) {
@@ -254,10 +257,11 @@ export function ReadingListView({
         })
         .finally(() => {
           pendingRates.current.delete(article.id);
+          onRatingSent?.();
         });
       if (outbox) outbox.current = next;
     },
-    [client, outbox, onAdvance],
+    [client, outbox, onAdvance, onRatingSent],
   );
 
   return (

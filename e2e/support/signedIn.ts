@@ -3,6 +3,7 @@ import {
   createMemoryReaderClient,
   type ListFilter,
   listQuerySchema,
+  sourceCountsQuerySchema,
 } from "../../src/shared/reader.ts";
 import type { Source } from "../../src/shared/sources.ts";
 import { syntheticArticles } from "../../src/web/syntheticArticles.ts";
@@ -19,10 +20,11 @@ const sources: Source[] = syntheticArticles.map(({ sourceId, sourceTitle }) => (
   lastFetchedAt: null,
 }));
 
+const queryOf = (route: Route) => Object.fromEntries(new URL(route.request().url()).searchParams);
+
 /** The filter a list request asks for, as the server reads it. */
 function filterOf(route: Route): ListFilter {
-  const query = Object.fromEntries(new URL(route.request().url()).searchParams);
-  return { sourceId: listQuerySchema.parse(query).source };
+  return { sourceId: listQuerySchema.parse(queryOf(route)).source };
 }
 
 /**
@@ -62,6 +64,10 @@ export const test = base.extend({
         json: { articles: await client.fetchHistory({ ...filterOf(route), loved: true }) },
       }),
     );
+    await page.route("**/api/source-counts?*", async (route) => {
+      const { list } = sourceCountsQuerySchema.parse(queryOf(route));
+      await route.fulfill({ json: { counts: await client.fetchSourceCounts(list) } });
+    });
     await page.route("**/api/feedback", async (route) => {
       await client.sendFeedback(route.request().postDataJSON());
       await route.fulfill({ status: 204 });

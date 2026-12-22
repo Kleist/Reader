@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import { type ArticleList, articleLists } from "../shared/reader.ts";
 import type { Source } from "../shared/sources.ts";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
 import { createHttpSourcesClient } from "./httpSourcesClient.ts";
@@ -12,6 +13,9 @@ import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
 import { SourceFilter } from "./SourceFilter.tsx";
 import { SourcesDialog } from "./SourcesDialog.tsx";
+
+/** Wait this long before counting again, so quick swipes cost one request. */
+const RECOUNT_DELAY_MS = 300;
 
 const meSchema = z.object({ login: z.string() });
 
@@ -44,6 +48,13 @@ export function App() {
   const [sources, setSources] = useState<Source[]>([]);
   // Each view keeps its own filter while the app is open.
   const [filters, setFilters] = useState<Partial<Record<View, number | undefined>>>({});
+  const [counts, setCounts] = useState<
+    Partial<Record<ArticleList, ReadonlyMap<number, number> | undefined>>
+  >({});
+  // Goes up when the open list's counts may have changed: a rating or undo has reached the
+  // server, or a new filter loads the list anew, with articles that arrived since.
+  const [recounts, setRecounts] = useState(0);
+  const recount = useCallback(() => setRecounts((n) => n + 1), []);
   // Shared so the reading list waits for any in-flight feedback/undo before fetching.
   const outbox = useRef<Promise<void>>(Promise.resolve());
 
@@ -68,6 +79,35 @@ export function App() {
     };
   }, [signedIn, sourcesOpen]);
 
+  const list = articleLists.find((name) => name === view);
+  useEffect(() => {
+    if (!signedIn || sourcesOpen || !list) return;
+    let cancelled = false;
+    const timer = window.setTimeout(
+      () => {
+        outbox.current
+          .then(() => client.fetchSourceCounts(list))
+          .then(
+            (rows) => {
+              if (cancelled) return;
+              const bySource = new Map(rows.map((row) => [row.sourceId, row.count]));
+              setCounts((current) => ({ ...current, [list]: bySource }));
+            },
+            // The picker works without counts, and old ones would be wrong.
+            (cause: unknown) => {
+              console.error(cause);
+              if (!cancelled) setCounts((current) => ({ ...current, [list]: undefined }));
+            },
+          );
+      },
+      recounts === 0 ? 0 : RECOUNT_DELAY_MS,
+    );
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [signedIn, sourcesOpen, list, recounts]);
+
   async function signOut(login: string) {
     try {
       const res = await fetch("/api/auth/logout", { method: "POST" });
@@ -90,7 +130,7 @@ export function App() {
       </button>
     );
     const menuButton = <MenuButton open={menuOpen} onClick={() => setMenuOpen(true)} />;
-    const filterFor = (of: View) => ({
+    const filterFor = (of: ArticleList) => ({
       sourceId: filters[of],
       sourceFilter: (
         <SourceFilter
@@ -99,7 +139,11 @@ export function App() {
             of === "queue" ? sources.filter((s) => s.enabled || s.id === filters[of]) : sources
           }
           value={filters[of]}
-          onChange={(sourceId) => setFilters((current) => ({ ...current, [of]: sourceId }))}
+          counts={counts[of]}
+          onChange={(sourceId) => {
+            setFilters((current) => ({ ...current, [of]: sourceId }));
+            recount();
+          }}
         />
       ),
     });
@@ -113,6 +157,7 @@ export function App() {
             menuButton={menuButton}
             active={view === "queue" && !sourcesOpen}
             outbox={outbox}
+            onRatingSent={recount}
             selectedId={view === "queue" ? nav.articleId : null}
             onOpen={openArticle}
             onAdvance={replaceArticle}
@@ -131,6 +176,7 @@ export function App() {
             onAdvance={replaceArticle}
             onClose={closeArticle}
             outbox={outbox}
+            onRatingSent={recount}
           />
         )}
         {(view === "loved" || view === "history") && (
