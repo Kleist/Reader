@@ -133,7 +133,8 @@ describe.runIf(url)("findSites", () => {
   it("finds sites that liked articles link to, with their newest posts", async () => {
     await inEmptyExplore(async (tx) => {
       const html = `<a href="https://own.example/more">own</a> <a href="https://github.com/x/y">code</a>
-        <a class="x" href='https://www.friend.example/unsubscribe/token?a=1'>friend</a> <a href="/x">rel</a>`;
+        <a class="x" href='https://www.friend.example/unsubscribe/token?a=1'>friend</a> <a href="/x">rel</a>
+        submitted by <a href="https://lemmy.example/u/ann">ann</a> to <a href="https://lemmy.example/c/moss">moss</a>`;
       const liked = await addArticle(tx, "feed", {
         url: "https://own.example/1",
         contentHtml: html,

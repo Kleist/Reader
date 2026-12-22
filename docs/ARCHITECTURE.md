@@ -168,6 +168,7 @@ have unrated posts:
 - **Lemmy:** blind picks from the 500 busiest communities on Lemmy, an open
   Reddit-like network, as listed by lemmy.world. Reddit itself closed its feeds
   and API in 2026. A community is followed through its own server's feed.
+  A post there that only links elsewhere is shown as just that link.
 - **Liked:** sites that liked articles link to, most linked first. Only their
   front page is visited, since opening the link itself could do something,
   such as unsubscribe the owner.

@@ -21,8 +21,12 @@ export type Candidate = {
 /** How many of the latest likes, and of the latest Hacker News stories, are looked at. */
 const LIKED_LIMIT = 200;
 const STORY_LIMIT = 2000;
-/** Matches the scheme and host of a link in HTML, for Postgres. */
-const LINK_ORIGIN = `\\shref\\s*=\\s*["'](https?://[^/"'?#<>\\s]+)`;
+/**
+ * Matches the scheme and host of a link in HTML, for Postgres. Not of a link to a
+ * user or community on Lemmy: every post there names who sent it, which says
+ * nothing about the server they happen to use.
+ */
+const LINK_ORIGIN = `\\shref\\s*=\\s*["'](https?://[^/"'?#<>\\s]+)(?=[/"'?#])(?!/[uc]/[^/"']+["'])`;
 
 /**
  * Kagi Small Web: some 47,000 feeds of personal sites, one URL per line, kept
@@ -38,7 +42,10 @@ export const SMALL_WEB_URL =
  */
 const LEMMY_LIST_URL =
   "https://lemmy.world/api/v3/community/list?type_=All&sort=TopMonth&show_nsfw=false&limit=50";
-/** Picks are made among the first 500, beyond which many communities are quiet. */
+/**
+ * Picks are made among the first 500, beyond which many communities are quiet.
+ * Lemmy 1.0 ignores `page` here, so once lemmy.world runs it the picks come from the first 50.
+ */
 const LEMMY_PAGES = 10;
 
 const lemmyCommunities = z.object({
