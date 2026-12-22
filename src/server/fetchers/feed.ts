@@ -82,7 +82,21 @@ export function decodeText(bytes: Uint8Array, contentType: string | null): strin
  * Throws if the document is not a feed.
  */
 export function parseFeed(xml: string): FetchedArticle[] {
-  return feedItems(xml).flatMap((item) => {
+  return parseTitledFeed(xml).articles;
+}
+
+/** Like parseFeed, with the feed's own title and the site it says it belongs to, if any. */
+export function parseTitledFeed(xml: string): {
+  title: string | null;
+  homeUrl: string | null;
+  articles: FetchedArticle[];
+} {
+  const { title, link, items } = readFeed(xml);
+  return { title: title?.trim() || null, homeUrl: httpUrl(link), articles: toArticles(items) };
+}
+
+function toArticles(items: FeedItem[]): FetchedArticle[] {
+  return items.flatMap((item) => {
     const externalId = item.id?.trim() || item.url?.trim();
     if (!externalId) return [];
     return {
@@ -97,39 +111,56 @@ export function parseFeed(xml: string): FetchedArticle[] {
 }
 
 /** The fields Reader needs, from whichever feed format the document is. */
-function feedItems(xml: string): FeedItem[] {
+function readFeed(xml: string): {
+  title: string | undefined;
+  link: string | undefined;
+  items: FeedItem[];
+} {
   const parsed = parseFeedXml(xml);
   switch (parsed.format) {
     case "rss":
-      return (parsed.feed.items ?? []).map((item) => ({
-        id: item.guid?.value,
-        title: item.title,
-        url: item.link,
-        author: item.dc?.creators?.[0] ?? personName(item.authors?.[0]),
-        contentHtml: item.content?.encoded ?? item.description,
-        published: item.pubDate ?? item.dc?.dates?.[0],
-      }));
+      return {
+        title: parsed.feed.title,
+        link: parsed.feed.link,
+        items: (parsed.feed.items ?? []).map((item) => ({
+          id: item.guid?.value,
+          title: item.title,
+          url: item.link,
+          author: item.dc?.creators?.[0] ?? personName(item.authors?.[0]),
+          contentHtml: item.content?.encoded ?? item.description,
+          published: item.pubDate ?? item.dc?.dates?.[0],
+        })),
+      };
     case "rdf":
-      return (parsed.feed.items ?? []).map((item) => ({
-        id: item.rdf?.about,
-        title: item.title,
-        url: item.link,
-        author: item.dc?.creators?.[0],
-        contentHtml: item.content?.encoded ?? item.description,
-        published: item.dc?.dates?.[0],
-      }));
+      return {
+        title: parsed.feed.title,
+        link: parsed.feed.link,
+        items: (parsed.feed.items ?? []).map((item) => ({
+          id: item.rdf?.about,
+          title: item.title,
+          url: item.link,
+          author: item.dc?.creators?.[0],
+          contentHtml: item.content?.encoded ?? item.description,
+          published: item.dc?.dates?.[0],
+        })),
+      };
     case "atom":
-      return (parsed.feed.entries ?? []).map((entry) => ({
-        id: entry.id,
-        title: entry.title?.value,
-        url: (
-          entry.links?.find((link) => (link.rel ?? "alternate") === "alternate") ?? entry.links?.[0]
-        )?.href,
-        author: personName(entry.authors?.[0]),
-        contentHtml: entry.content?.value ?? entry.summary?.value,
-        // Mailing-list archives such as lore.kernel.org only give <updated>.
-        published: entry.published ?? entry.updated,
-      }));
+      return {
+        title: parsed.feed.title?.value,
+        link: parsed.feed.links?.find((link) => (link.rel ?? "alternate") === "alternate")?.href,
+        items: (parsed.feed.entries ?? []).map((entry) => ({
+          id: entry.id,
+          title: entry.title?.value,
+          url: (
+            entry.links?.find((link) => (link.rel ?? "alternate") === "alternate") ??
+            entry.links?.[0]
+          )?.href,
+          author: personName(entry.authors?.[0]),
+          contentHtml: entry.content?.value ?? entry.summary?.value,
+          // Mailing-list archives such as lore.kernel.org only give <updated>.
+          published: entry.published ?? entry.updated,
+        })),
+      };
     case "json":
       throw new Error("JSON Feed is not supported");
   }

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { decodeText, fetchFeed, parseFeed } from "./feed.ts";
+import { decodeText, fetchFeed, parseFeed, parseTitledFeed } from "./feed.ts";
 import type { Fetch } from "./http.ts";
 import type { HostLookup } from "./publicUrl.ts";
 
@@ -8,6 +8,13 @@ const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family
 
 const fixture = (name: string) =>
   readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8");
+
+describe("parseTitledFeed", () => {
+  it("reads the feed's own title from RSS and Atom", () => {
+    expect(parseTitledFeed(fixture("rss.xml")).title).toBe("Example News: Science");
+    expect(parseTitledFeed(fixture("atom.xml")).title).toBe("Example Blog");
+  });
+});
 
 describe("parseFeed", () => {
   it("reads RSS 2.0 items, falling back to the link as id", () => {
