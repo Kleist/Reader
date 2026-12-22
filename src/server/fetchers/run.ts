@@ -1,12 +1,13 @@
 import { and, DrizzleQueryError, eq, inArray } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articles, sources } from "../../db/schema.ts";
-import { fetchArticleContents, plainText } from "./content.ts";
+import { fetchArticleContents } from "./content.ts";
 import { type FeedValidators, fetchFeed } from "./feed.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
 import type { HostLookup } from "./publicUrl.ts";
-import { type FetchedArticle, storeArticles } from "./store.ts";
+import { type FetchedArticle, markUpToDate, outdatedArticles, storeArticles } from "./store.ts";
+import { isTeaser, withTeaser } from "./teaser.ts";
 
 export type Logger = Pick<Console, "info" | "error">;
 type Source = typeof sources.$inferSelect;
@@ -14,113 +15,133 @@ type Source = typeof sources.$inferSelect;
 /** Linked pages read per feed and run, so a feed listing its whole archive can't hold up the rest. */
 const MAX_LINKED_PAGES = 100;
 
-/** Which of `externalIds` this source already has articles for. */
-async function storedIds(
+/** Which of `externalIds` are stored already and not outdated, so need no reading. */
+async function upToDateIds(
   db: Executor,
   source: Source,
   externalIds: string[],
+  outdated: Outdated,
 ): Promise<ReadonlySet<string>> {
   if (externalIds.length === 0) return new Set();
   const existing = await db
     .select({ externalId: articles.externalId })
     .from(articles)
     .where(and(eq(articles.sourceId, source.id), inArray(articles.externalId, externalIds)));
-  return new Set(existing.map((row) => row.externalId));
+  return new Set(existing.map((row) => row.externalId).filter((id) => !outdated.has(id)));
 }
 
-/** Longest plain text taken for a teaser of the linked page, not an article of its own. */
-const MAX_TEASER_CHARS = 300;
+type Outdated = Awaited<ReturnType<typeof outdatedArticles>>;
 
-/** Whether a feed gave no content, or only a line or two of text without any markup. */
-function isTeaser(contentHtml: string | null): boolean {
-  return (
-    contentHtml === null || (contentHtml.length <= MAX_TEASER_CHARS && !contentHtml.includes("<"))
-  );
-}
-
-/** The page's content, led by the feed's teaser unless the page says the same. */
-function withTeaser(teaser: string | null, content: string): string {
-  if (teaser === null || plainText(content).includes(plainText(teaser))) return content;
-  return `<p>${teaser}</p>${content}`;
-}
+/** What a fetch gave: articles to store, and ids of stored ones left for the next run. */
+type Reading = { articles: FetchedArticle[]; validators: FeedValidators; postponed: string[] };
 
 /**
  * Some feeds, such as DR's, give only a headline, a link and at most a teaser. Reads the
- * linked page of each such new article, newest first, so there is something to read and
- * to rank on. The teaser is never lost: it can be the feed author's own remark, and the
- * page no more than a cookie wall.
+ * linked page of each such article, newest first, so there is something to read and to
+ * rank on. The teaser is never lost: it can be the feed author's own remark, and the
+ * page no more than a cookie wall. Articles in `upToDate` are left as they are.
  */
 async function withLinkedContent(
+  fetchFn: Fetch,
+  fetched: FetchedArticle[],
+  upToDate: ReadonlySet<string>,
+  lookup?: HostLookup,
+): Promise<{ articles: FetchedArticle[]; overLimit: string[] }> {
+  const linked = fetched
+    .filter(({ externalId, contentHtml }) => isTeaser(contentHtml) && !upToDate.has(externalId))
+    .toSorted((a, b) => (b.publishedAt?.valueOf() ?? 0) - (a.publishedAt?.valueOf() ?? 0))
+    .flatMap(({ externalId, url }) => (url === null ? [] : [[externalId, url] as const]));
+  const urls = new Map(linked.slice(0, MAX_LINKED_PAGES));
+  const contents = await fetchArticleContents(fetchFn, [...urls.values()], lookup);
+  return {
+    articles: fetched.map((article) => {
+      const url = urls.get(article.externalId);
+      const content = url === undefined ? null : contents.get(url);
+      return content
+        ? { ...article, contentHtml: withTeaser(article.contentHtml, content) }
+        : article;
+    }),
+    overLimit: linked.map(([id]) => id).filter((id) => !urls.has(id)),
+  };
+}
+
+/**
+ * Reads a feed. While it has outdated articles it is fetched in full, since a 304 would
+ * hide them. One that has left the feed can't be read from it again, but its linked page
+ * still can if all that was stored is a teaser.
+ */
+async function readFeed(
   db: Executor,
   fetchFn: Fetch,
   source: Source,
-  fetched: FetchedArticle[],
+  outdated: Outdated,
   lookup?: HostLookup,
-): Promise<FetchedArticle[]> {
-  const teasers = fetched.filter((article) => isTeaser(article.contentHtml));
-  const stored = await storedIds(
-    db,
-    source,
-    teasers.map((article) => article.externalId),
+): Promise<Reading> {
+  if (!source.url) throw new Error("feed source has no URL");
+  const feed = await fetchFeed(
+    fetchFn,
+    source.url,
+    outdated.size > 0 ? undefined : { etag: source.etag, lastModified: source.lastModified },
+    lookup,
   );
-  const urls = new Map(
-    teasers
-      .toSorted((a, b) => (b.publishedAt?.valueOf() ?? 0) - (a.publishedAt?.valueOf() ?? 0))
-      .flatMap(({ externalId, url }) =>
-        url === null || stored.has(externalId) ? [] : [[externalId, url] as const],
-      )
-      .slice(0, MAX_LINKED_PAGES),
+  const listed = new Set(feed.articles.map((article) => article.externalId));
+  const gone = [...outdated.values()].flatMap(({ full, ...article }) =>
+    full || listed.has(article.externalId) ? [] : [article],
   );
-  const contents = await fetchArticleContents(fetchFn, [...urls.values()], lookup);
-  return fetched.map((article) => {
-    const url = urls.get(article.externalId);
-    const content = url === undefined ? null : contents.get(url);
-    return content
-      ? { ...article, contentHtml: withTeaser(article.contentHtml, content) }
-      : article;
-  });
+  const { articles: read, overLimit } = await withLinkedContent(
+    fetchFn,
+    [...feed.articles, ...gone],
+    await upToDateIds(db, source, [...listed], outdated),
+    lookup,
+  );
+  const postponed = new Set(overLimit.filter((id) => outdated.has(id)));
+  return {
+    articles: read.filter((article) => !postponed.has(article.externalId)),
+    validators: feed.validators,
+    postponed: [...postponed],
+  };
 }
 
 async function read(
   db: Executor,
   fetchFn: Fetch,
   source: Source,
+  outdated: Outdated,
   lookup?: HostLookup,
-): Promise<{ articles: FetchedArticle[]; validators: FeedValidators }> {
+): Promise<Reading> {
   switch (source.kind) {
-    case "feed": {
-      if (!source.url) throw new Error("feed source has no URL");
-      const feed = await fetchFeed(
-        fetchFn,
-        source.url,
-        { etag: source.etag, lastModified: source.lastModified },
-        lookup,
-      );
-      return {
-        ...feed,
-        articles: await withLinkedContent(db, fetchFn, source, feed.articles, lookup),
-      };
-    }
+    case "feed":
+      return readFeed(db, fetchFn, source, outdated, lookup);
     case "hackernews":
       return {
         articles: await fetchHackerNews(fetchFn, 30, {
           ...(lookup && { lookup }),
-          skipContent: (externalIds) => storedIds(db, source, externalIds),
+          skipContent: (externalIds) => upToDateIds(db, source, externalIds, outdated),
         }),
         validators: { etag: null, lastModified: null },
+        postponed: [],
       };
   }
 }
 
-/** Fetches one source, stores its new articles and returns how many there were. */
+/**
+ * Fetches one source, stores its new articles and returns how many there were. Articles
+ * it stored before READER_VERSION was last raised are brought up to date on the way.
+ */
 export async function fetchSource(
   db: Executor,
   fetchFn: Fetch,
   source: Source,
   lookup?: HostLookup,
 ): Promise<number> {
-  const { articles: fetched, validators } = await read(db, fetchFn, source, lookup);
+  const outdated = await outdatedArticles(db, source.id);
+  const {
+    articles: fetched,
+    validators,
+    postponed,
+  } = await read(db, fetchFn, source, outdated, lookup);
   const added = await storeArticles(db, source.id, fetched);
+  if (outdated.size > 0) await markUpToDate(db, source.id, postponed);
   await db
     .update(sources)
     .set({ ...validators, lastFetchedAt: new Date() })

@@ -60,8 +60,8 @@ export async function fetchFeed(
 
 /**
  * The body as text in the feed's own encoding: the Content-Type charset, else the XML
- * declaration's, else UTF-8. Always assuming UTF-8 would garble
- * feeds in ISO-8859-1 or Windows-1252 for good, since stored articles are never rewritten.
+ * declaration's, else UTF-8. Always assuming UTF-8 would garble feeds in ISO-8859-1 or
+ * Windows-1252, for good or until READER_VERSION is next raised.
  */
 export function decodeText(bytes: Uint8Array, contentType: string | null): string {
   const declaration = new TextDecoder("latin1").decode(bytes.subarray(0, 200));

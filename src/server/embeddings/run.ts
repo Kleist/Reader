@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, notInArray } from "drizzle-orm";
+import { and, desc, eq, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articleEmbeddings, articles, sources } from "../../db/schema.ts";
 import type { Logger } from "../fetchers/run.ts";
@@ -46,8 +46,9 @@ async function embedBatch(
 }
 
 /**
- * Embeds articles from enabled sources that have no embedding yet, newest
- * first, in batches. Each run embeds at most `maxBatches` batches, so a large
+ * Embeds articles from enabled sources that have no embedding yet, or one from
+ * before their text changed (kept until the new one is there), newest first, in
+ * batches. Each run embeds at most `maxBatches` batches, so a large
  * backlog is worked off over several runs instead of in one long one.
  * Returns how many articles were embedded.
  */
@@ -73,7 +74,10 @@ export async function embedPendingArticles(
       .where(
         and(
           eq(sources.enabled, true),
-          isNull(articleEmbeddings.articleId),
+          or(
+            isNull(articleEmbeddings.articleId),
+            lt(articleEmbeddings.createdAt, articles.contentChangedAt),
+          ),
           skip.size > 0 ? notInArray(articles.id, [...skip]) : undefined,
         ),
       )
@@ -90,9 +94,17 @@ export async function embedPendingArticles(
             articleId: article.id,
             model,
             embedding: vector,
+            createdAt: sql`clock_timestamp()`,
           })),
         )
-        .onConflictDoNothing();
+        .onConflictDoUpdate({
+          target: articleEmbeddings.articleId,
+          set: {
+            model: sql`excluded.model`,
+            embedding: sql`excluded.embedding`,
+            createdAt: sql`excluded.created_at`,
+          },
+        });
     }
     embedded += results.length;
     if (pending.length < batchSize) break;
