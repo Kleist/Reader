@@ -80,7 +80,8 @@ What the server logs (fetching, embedding, ranking) also stays in memory, the
 latest 1,000 lines, for the app's Logs view (`GET /api/logs`); it starts over
 on restart, and Fly's logs keep everything.
 Re-fetching inserts only new articles (unique on source and external id) and
-never changes stored ones, so read state survives. Every request sends a
+leaves stored ones alone, so read state survives; it only fills in a missing
+`in_reply_to`, for mails stored before those links were kept. Every request sends a
 descriptive `User-Agent`: lore.kernel.org refuses requests without one. Feeds
 are fetched with a conditional GET (the last `ETag` and `Last-Modified` are kept
 on the source), so an unchanged feed costs a 304 and no parsing.
