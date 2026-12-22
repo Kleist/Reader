@@ -21,7 +21,9 @@ import {
 import {
   groupKeyFor,
   groupThreadCards,
+  isNumberedPatch,
   isPatchSubject,
+  joinsSeries,
   type ThreadCandidate,
 } from "../shared/threads.ts";
 import { latestModel } from "./ranking/train.ts";
@@ -114,7 +116,8 @@ function toHeadline<T extends HeadlineRow>({ latestGesture, logit, publishedAt, 
 }
 
 const MAX_THREAD_DEPTH = 20;
-const MAX_THREAD_ROWS = 400;
+/** The most mails loaded to complete the threads of the queue candidates. */
+const MAX_THREAD_ROWS = 1000;
 
 async function loadThreadMembers(
   db: Executor,
@@ -123,20 +126,21 @@ async function loadThreadMembers(
   const byId = new Map<number, ThreadCandidate>();
   for (const row of candidates) byId.set(row.id, row);
 
+  const maxRows = candidates.length + MAX_THREAD_ROWS;
   const fetchedParents = new Set<string>();
   const fetchedChildren = new Set<string>();
   let frontier: ThreadCandidate[] = [...candidates];
 
   for (
     let depth = 0;
-    depth < MAX_THREAD_DEPTH && frontier.length > 0 && byId.size < MAX_THREAD_ROWS;
+    depth < MAX_THREAD_DEPTH && frontier.length > 0 && byId.size < maxRows;
     depth++
   ) {
     const parentIdsBySource = new Map<number, Set<string>>();
     const childKeysBySource = new Map<number, Set<string>>();
 
     for (const row of frontier) {
-      if (row.inReplyTo && !isPatchSubject(row.title)) {
+      if (row.inReplyTo && (!isPatchSubject(row.title) || isNumberedPatch(row.title))) {
         const key = `${row.sourceId}\0${row.inReplyTo}`;
         if (!fetchedParents.has(key)) {
           fetchedParents.add(key);
@@ -148,15 +152,18 @@ async function loadThreadMembers(
           set.add(row.inReplyTo);
         }
       }
-      const childKey = `${row.sourceId}\0${row.externalId}`;
-      if (!fetchedChildren.has(childKey)) {
+      // The parent's other replies too: they belong together even if it was never fetched.
+      const sharesParent = row.inReplyTo && parentIdsBySource.get(row.sourceId)?.has(row.inReplyTo);
+      for (const externalId of [row.externalId, ...(sharesParent ? [row.inReplyTo] : [])]) {
+        const childKey = `${row.sourceId}\0${externalId}`;
+        if (externalId === null || fetchedChildren.has(childKey)) continue;
         fetchedChildren.add(childKey);
         let set = childKeysBySource.get(row.sourceId);
         if (!set) {
           set = new Set<string>();
           childKeysBySource.set(row.sourceId, set);
         }
-        set.add(row.externalId);
+        set.add(externalId);
       }
     }
 
@@ -176,7 +183,7 @@ async function loadThreadMembers(
       conditions.push(and(eq(articles.sourceId, sourceId), match));
     }
 
-    const remaining = MAX_THREAD_ROWS - byId.size;
+    const remaining = maxRows - byId.size;
     if (remaining <= 0) break;
 
     const found = await db
@@ -199,13 +206,20 @@ async function loadThreadMembers(
       .where(or(...conditions))
       .limit(remaining + byId.size);
 
+    const mailKey = (sourceId: number, externalId: string | null) => `${sourceId}\0${externalId}`;
+    const mails = new Map(
+      [...byId.values(), ...found].map((mail) => [mailKey(mail.sourceId, mail.externalId), mail]),
+    );
     const nextFrontier: ThreadCandidate[] = [];
     for (const row of found) {
       if (byId.has(row.id)) continue;
-      if (byId.size >= MAX_THREAD_ROWS) break;
+      if (byId.size >= maxRows) break;
       const requestedAsParent = parentIdsBySource.get(row.sourceId)?.has(row.externalId) ?? false;
-      // Do not pull child patch emails (e.g. 1/N..N/N) into a cover letter's (0/N) thread.
-      if (!requestedAsParent && isPatchSubject(row.title)) continue;
+      // Leave out patches that start their own card, such as a new version sent in reply.
+      if (!requestedAsParent && isPatchSubject(row.title)) {
+        const parent = mails.get(mailKey(row.sourceId, row.inReplyTo));
+        if (!joinsSeries(row, parent)) continue;
+      }
       const candidate: ThreadCandidate = { ...row, rating: null, score: null };
       byId.set(row.id, candidate);
       nextFrontier.push(candidate);
@@ -227,8 +241,7 @@ function matchesFilter({ sourceId }: ListFilter) {
  * it has no feedback, or when its latest feedback is an undo. Before there is
  * a model, and for articles not embedded yet (or embedded by another embedding
  * model than the one it was trained on), the score is 0, which leaves newest
- * first. Replies in a mailing-list thread are grouped onto their patch or root
- * card, including previously read messages so they can be uncollapsed.
+ * first. A mailing-list thread or patch series is one card, including previously read messages so they can be uncollapsed.
  */
 export async function loadQueue(
   db: Executor,
@@ -237,40 +250,44 @@ export async function loadQueue(
   const model = await latestModel(db);
   const ageDays = sql`greatest(0, extract(epoch from now() - coalesce(${articles.publishedAt}, ${articles.fetchedAt})) / 86400.0)`;
   const preference = preferenceScore(model);
-  const candidateLimit = Math.max(limit * 4, 100);
-  const rows = await db
-    .select({
-      ...headlineColumns(model),
-      externalId: articles.externalId,
-      inReplyTo: articles.inReplyTo,
-      fetchedAt: articles.fetchedAt,
-      contentHtml: articles.contentHtml,
-    })
-    .from(articles)
-    .innerJoin(sources, eq(sources.id, articles.sourceId))
-    .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
-    .where(
-      and(
-        eq(sources.enabled, true),
-        sql`coalesce(${latestGesture}, 'undo') = 'undo'`,
-        matchesFilter(filter),
-      ),
-    )
-    .orderBy(
-      desc(sql`${preference} - ${RECENCY_WEIGHT}::float8 * ln(1 + ${ageDays})`),
-      desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
-      desc(articles.id),
-    )
-    .limit(candidateLimit);
+  const selectCandidates = (candidateLimit: number) =>
+    db
+      .select({
+        ...headlineColumns(model),
+        externalId: articles.externalId,
+        inReplyTo: articles.inReplyTo,
+        fetchedAt: articles.fetchedAt,
+        contentHtml: articles.contentHtml,
+      })
+      .from(articles)
+      .innerJoin(sources, eq(sources.id, articles.sourceId))
+      .leftJoin(articleEmbeddings, eq(articleEmbeddings.articleId, articles.id))
+      .where(
+        and(
+          eq(sources.enabled, true),
+          sql`coalesce(${latestGesture}, 'undo') = 'undo'`,
+          matchesFilter(filter),
+        ),
+      )
+      .orderBy(
+        desc(sql`${preference} - ${RECENCY_WEIGHT}::float8 * ln(1 + ${ageDays})`),
+        desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
+        desc(articles.id),
+      )
+      .limit(candidateLimit);
 
-  const candidates: ThreadCandidate[] = rows.map(({ latestGesture: gesture, logit, ...row }) => ({
-    ...row,
-    rating: toRating(gesture),
-    score: logit === null ? null : sigmoid(Number(logit)),
-    read: false,
-  }));
-  const threadMembers = await loadThreadMembers(db, candidates);
-  return groupThreadCards(candidates, threadMembers, limit);
+  // One long thread can fill all the candidates, so take more until there are enough cards.
+  for (let candidateLimit = Math.max(limit * 4, 100); ; candidateLimit *= 2) {
+    const rows = await selectCandidates(candidateLimit);
+    const candidates: ThreadCandidate[] = rows.map(({ latestGesture: gesture, logit, ...row }) => ({
+      ...row,
+      rating: toRating(gesture),
+      score: logit === null ? null : sigmoid(Number(logit)),
+      read: false,
+    }));
+    const cards = groupThreadCards(candidates, await loadThreadMembers(db, candidates), limit);
+    if (cards.length >= limit || rows.length < candidateLimit) return cards;
+  }
 }
 
 /**

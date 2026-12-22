@@ -54,8 +54,8 @@ Most sources are RSS or Atom, handled by one generic feed fetcher:
   search feed URL from a list name and a public-inbox query (`s:` subject,
   `dfn:` file touched by a patch, `f:` sender, `AND`/`OR`/`NOT`); the source
   is then an ordinary feed. Atom `thr:in-reply-to` refs are stored on `articles`
-  so replies group onto their patch or thread card (each patch in a series stays
-  its own card), with previously read messages and quoted replies collapsed by
+  so a thread is one card: a patch series with its cover letter and all replies
+  (a new version of the series is its own card), with previously read messages and quoted replies collapsed by
   default and unified diffs syntax-highlighted. Which lists and queries the
   owner follows is private, like every other subscription, and lives only in
   the database.
