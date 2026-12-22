@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { format } from "node:util";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createDb } from "../../db/client.ts";
@@ -55,6 +56,33 @@ describe.runIf(url)("fetchAllSources", () => {
         .where(inArray(sources.id, ids))
         .orderBy(sources.id);
       expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false]);
+    });
+  });
+
+  it("does not log article text when storing fails", async () => {
+    await inRollback(db, async (tx) => {
+      await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Blog", url: "https://blog.example.org/unstorable" });
+      // Postgres has no room for a year this late, though JavaScript does.
+      const rss = `<rss version="2.0"><channel><title>Blog</title><item><guid>1</guid>
+        <title>Private headline</title><pubDate>+275000-01-01T00:00:00.000Z</pubDate></item></channel></rss>`;
+      const fetchFn: Fetch = async (input) =>
+        String(input) === "https://blog.example.org/unstorable"
+          ? new Response(rss)
+          : new Response(null, { status: 304 });
+      const logged: string[] = [];
+      const log: Logger = {
+        info: () => {},
+        error: (...args: unknown[]) => logged.push(format(...args)),
+      };
+
+      await tx
+        .transaction((nested) => fetchAllSources(nested, fetchFn, log, publicLookup))
+        .catch(() => {});
+
+      expect(logged).toHaveLength(1);
+      expect(logged[0]).not.toContain("Private headline");
     });
   });
 
@@ -178,6 +206,93 @@ describe.runIf(url)("fetchAllSources", () => {
         .from(articles)
         .where(eq(articles.sourceId, source.id));
       expect(stored?.contentHtml).toContain("First paragraph of a synthetic linked article");
+    });
+  });
+
+  it("reads the linked page once for feed articles with at most a teaser", async () => {
+    await inRollback(db, async (tx) => {
+      const feedUrl = "https://example.org/headlines";
+      // The linked page has an IP address for a host, so that the test needs no DNS.
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Headlines", url: feedUrl })
+        .returning();
+      if (!source) throw new Error("no source");
+      const rss = `<?xml version="1.0"?><rss version="2.0"><channel><title>Headlines</title>
+        <item><title>Bare</title><link>https://93.184.215.14/bare</link><guid>1</guid></item>
+        <item><title>Teaser</title><link>https://93.184.215.14/teaser</link><guid>2</guid>
+          <description>One line about it.</description></item>
+        <item><title>Gone</title><link>https://93.184.215.14/gone</link><guid>3</guid>
+          <description>One line about the lost page.</description></item>
+        <item><title>Repeated</title><link>https://93.184.215.14/repeated</link><guid>5</guid>
+          <description>Second paragraph with enough prose</description></item>
+        <item><title>Full</title><link>https://93.184.215.14/full</link><guid>4</guid>
+          <description>&lt;p&gt;Text from the feed&lt;/p&gt;</description></item>
+      </channel></rss>`;
+      const page = `<!doctype html><html><body><article><h1>Bare</h1><p>First paragraph of a synthetic article page that is long enough for Readability to extract cleanly.</p><p>Second paragraph with enough prose to comfortably exceed the extraction threshold used by Readability.</p></article></body></html>`;
+      const requested: string[] = [];
+      const fetchFn: Fetch = async (input) => {
+        requested.push(String(input));
+        if (String(input) === feedUrl) return new Response(rss);
+        if (String(input).endsWith("/gone")) return new Response("gone", { status: 410 });
+        return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+      };
+
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(5);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(0);
+
+      expect(requested).toEqual([
+        feedUrl,
+        "https://93.184.215.14/bare",
+        "https://93.184.215.14/teaser",
+        "https://93.184.215.14/gone",
+        "https://93.184.215.14/repeated",
+        feedUrl,
+      ]);
+      const stored = await tx
+        .select({ contentHtml: articles.contentHtml })
+        .from(articles)
+        .where(eq(articles.sourceId, source.id))
+        .orderBy(articles.externalId);
+      const linked = expect.stringContaining("First paragraph of a synthetic article page");
+      expect(stored.map((row) => row.contentHtml)).toEqual([
+        linked,
+        expect.stringMatching(/^<p>One line about it\.<\/p>.*First paragraph/s),
+        "One line about the lost page.",
+        "<p>Text from the feed</p>",
+        expect.not.stringMatching(/^<p>Second/),
+      ]);
+    });
+  });
+
+  it("reads the pages of the 100 newest teasers, and leaves longer text alone", async () => {
+    await inRollback(db, async (tx) => {
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Archive", url: "https://example.org/archive" })
+        .returning();
+      if (!source) throw new Error("no source");
+      const item = (id: number, description: string) =>
+        `<item><guid>${id}</guid><title>${id}</title><link>https://93.184.215.14/${id}</link>
+          <pubDate>${new Date(Date.UTC(2026, 0, 1, 0, id)).toUTCString()}</pubDate>
+          <description>${description}</description></item>`;
+      // Oldest first; 0 is an article in full, one character over the longest teaser.
+      const items = [item(0, "x".repeat(301))];
+      for (let id = 1; id <= 101; id += 1) items.push(item(id, "x".repeat(300)));
+      const rss = `<rss version="2.0"><channel><title>Archive</title>${items.join("")}</channel></rss>`;
+      const pages: string[] = [];
+      const fetchFn: Fetch = async (input) => {
+        if (String(input) === "https://example.org/archive") return new Response(rss);
+        pages.push(String(input));
+        return new Response(null, { status: 404 });
+      };
+
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(102);
+
+      expect(pages).toHaveLength(100);
+      expect(pages[0]).toBe("https://93.184.215.14/101");
+      expect(pages).not.toContain("https://93.184.215.14/0");
+      expect(pages).not.toContain("https://93.184.215.14/1");
     });
   });
 });

@@ -55,6 +55,44 @@ describe("extractArticleContent", () => {
     const html = extractArticleContent(withBadBase, "https://example.com/posts/essay");
     expect(html).toContain('href="https://example.com/more"');
   });
+
+  it("keeps only the page's own article when it leads a stream of others", () => {
+    const others = Array.from(
+      { length: 5 },
+      (_, i) =>
+        `<li><article><h2>Other ${i}</h2><div itemProp="articleBody"><p>Unrelated brief number ${i}, with enough words in it to look just as much like article prose as the one that was asked for.</p></div></article></li>`,
+    ).join("");
+    const page = `<!doctype html><html><body><main>
+      <article itemScope="" itemType="https://schema.org/NewsArticle"><h1>Own brief</h1>
+        <div itemProp="articleBody"><p>The brief that this page is about, which is only a sentence or two long.</p></div>
+      </article>
+      <ol>${others}</ol></main></body></html>`;
+    const html = extractArticleContent(page, "https://example.com/briefs/own");
+    expect(html).toContain("The brief that this page is about");
+    expect(html).not.toContain("Unrelated brief");
+  });
+
+  it.each([
+    [
+      "a marked-up comment inside it",
+      (prose: string) =>
+        `<article>${prose}<article itemscope itemtype="https://schema.org/Comment"><p itemprop="articleBody">A reader's comment.</p></article></article>`,
+    ],
+    [
+      "a marked-up card after it",
+      (prose: string) =>
+        `<article>${prose}</article><aside><article itemscope itemtype="https://schema.org/BlogPosting"><p itemprop="articleBody">Another post.</p></article></aside>`,
+    ],
+    [
+      "its body outside the marked-up article",
+      (prose: string) =>
+        `<article itemscope itemtype="https://schema.org/NewsArticle"><h1>Title</h1><p>Lead.</p></article><div>${prose}</div><article><p>Other.</p></article>`,
+    ],
+  ])("keeps the main prose of a page with %s", (_, body) => {
+    const prose = `<p>${"The main prose of the page, in a sentence of ordinary length. ".repeat(12)}</p>`;
+    const page = `<!doctype html><html><body><main>${body(prose)}</main></body></html>`;
+    expect(extractArticleContent(page, "https://example.com/post")).toContain("The main prose");
+  });
 });
 
 describe("fetchArticleContent", () => {

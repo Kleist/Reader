@@ -73,6 +73,23 @@ export const listQuerySchema = z.object({
 /** Which articles a list holds: all of them, or those from one source. */
 export type ListFilter = { sourceId?: number | undefined };
 
+/** The article lists, by the name they have in the API and in navigation. */
+export const articleLists = ["queue", "reading-list", "history", "loved"] as const;
+export type ArticleList = (typeof articleLists)[number];
+
+/** Query string of GET /api/source-counts. */
+export const sourceCountsQuerySchema = z.object({ list: z.enum(articleLists) });
+
+/** How many articles a list holds from one source. */
+const sourceCountSchema = z.object({
+  sourceId: z.number().int().positive(),
+  count: z.number().int().positive(),
+});
+export type SourceCount = z.infer<typeof sourceCountSchema>;
+
+/** Body of GET /api/source-counts. Sources without articles in the list are left out. */
+export const sourceCountsResponseSchema = z.object({ counts: z.array(sourceCountSchema) });
+
 /** Body of GET /api/articles/:id. */
 export const articleResponseSchema = z.object({ article: articleCardSchema });
 
@@ -114,6 +131,8 @@ export interface ReaderClient {
   fetchReadingList(filter?: ListFilter): Promise<ArticleHeadline[]>;
   /** Rated articles, most recently rated first; only loved ones if `loved`. */
   fetchHistory(options?: ListFilter & { loved?: boolean }): Promise<ArticleHeadline[]>;
+  /** How many articles each source has in a list, in full: lists themselves are capped. */
+  fetchSourceCounts(list: ArticleList): Promise<SourceCount[]>;
   sendFeedback(request: FeedbackRequest): Promise<void>;
   /** Cancels the article's latest rating, which puts it back in the queue. */
   undoFeedback(request: UndoRequest): Promise<void>;
@@ -175,6 +194,17 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
         const article = articles.find((item) => item.id === id);
         return article && matches(article, options) ? [headline(withRating(article))] : [];
       });
+    },
+    async fetchSourceCounts(list) {
+      const rows = await {
+        queue: () => client.fetchQueue(),
+        "reading-list": () => client.fetchReadingList(),
+        history: () => client.fetchHistory(),
+        loved: () => client.fetchHistory({ loved: true }),
+      }[list]();
+      const counts = new Map<number, number>();
+      for (const { sourceId } of rows) counts.set(sourceId, (counts.get(sourceId) ?? 0) + 1);
+      return [...counts].map(([sourceId, count]) => ({ sourceId, count }));
     },
     async sendFeedback(request) {
       known(request.articleId);

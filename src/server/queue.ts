@@ -1,4 +1,5 @@
-import { and, desc, eq, inArray, ne, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import type { Executor } from "../db/client.ts";
 import { articleEmbeddings, articles, feedbackEvents, sources } from "../db/schema.ts";
@@ -6,15 +7,23 @@ import { feedbackFor, type Gesture, gestures } from "../shared/feedback.ts";
 import {
   type ArticleCard,
   type ArticleHeadline,
+  type ArticleList,
   type FeedbackRequest,
   feedbackRequestSchema,
   HISTORY_LIMIT,
   type ListFilter,
   listQuerySchema,
+  type SourceCount,
+  sourceCountsQuerySchema,
   type UndoRequest,
   undoRequestSchema,
 } from "../shared/reader.ts";
-import { groupThreadCards, isPatchSubject, type ThreadCandidate } from "../shared/threads.ts";
+import {
+  groupKeyFor,
+  groupThreadCards,
+  isPatchSubject,
+  type ThreadCandidate,
+} from "../shared/threads.ts";
 import { latestModel } from "./ranking/train.ts";
 
 /**
@@ -342,6 +351,69 @@ export async function loadHistory(
 }
 
 /**
+ * How many cards each source has in the whole queue. Mailing-list threads
+ * count once, grouped by the same rule as the cards (groupKeyFor).
+ */
+async function countQueueCards(db: Executor): Promise<SourceCount[]> {
+  const reply = alias(articles, "reply");
+  const hasReplies = sql`exists (
+    select 1 from ${articles} as ${sql.identifier("reply")}
+    where ${reply.sourceId} = ${articles.sourceId} and ${reply.inReplyTo} = ${articles.externalId}
+  )`;
+  const unrated = sql<boolean>`coalesce(${latestGesture}, 'undo') = 'undo'`;
+  const single = await db
+    .select({ sourceId: articles.sourceId, count: count() })
+    .from(articles)
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .where(and(eq(sources.enabled, true), unrated, isNull(articles.inReplyTo), not(hasReplies)))
+    .groupBy(articles.sourceId);
+  // Rated mails with replies are needed too: they link unrated replies to their thread.
+  const mails = await db
+    .select({
+      sourceId: articles.sourceId,
+      externalId: articles.externalId,
+      inReplyTo: articles.inReplyTo,
+      title: articles.title,
+      unrated,
+    })
+    .from(articles)
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .where(
+      and(eq(sources.enabled, true), or(hasReplies, and(isNotNull(articles.inReplyTo), unrated))),
+    );
+
+  const mailsBySource = new Map<number, Map<string, (typeof mails)[number]>>();
+  for (const mail of mails) {
+    const bySource = mailsBySource.get(mail.sourceId) ?? new Map();
+    mailsBySource.set(mail.sourceId, bySource.set(mail.externalId, mail));
+  }
+  const counts = new Map(single.map((row) => [row.sourceId, row.count]));
+  for (const [sourceId, byExternalId] of mailsBySource) {
+    const threads = new Set<string>();
+    for (const mail of byExternalId.values()) {
+      if (mail.unrated) threads.add(groupKeyFor(mail, byExternalId));
+    }
+    if (threads.size > 0) counts.set(sourceId, (counts.get(sourceId) ?? 0) + threads.size);
+  }
+  return [...counts].map(([sourceId, total]) => ({ sourceId, count: total }));
+}
+
+/** How many articles each source has in a list, without the list's own cap. */
+export async function loadSourceCounts(db: Executor, list: ArticleList): Promise<SourceCount[]> {
+  if (list === "queue") return countQueueCards(db);
+  const inList = {
+    "reading-list": eq(articles.readLater, true),
+    history: sql`${latestGesture} <> 'undo'`,
+    loved: sql`${latestGesture} = 'love'`,
+  }[list];
+  return db
+    .select({ sourceId: articles.sourceId, count: count() })
+    .from(articles)
+    .where(inList)
+    .groupBy(articles.sourceId);
+}
+
+/**
  * Stores a gesture as training data and applies what it means to the article
  * (read, saved for later). Returns false if the article does not exist.
  *
@@ -437,6 +509,12 @@ export function queueRoutes(db: Executor) {
       return c.json({ articles: await load({ sourceId: query.data.source }) });
     });
   }
+
+  app.get("/source-counts", async (c) => {
+    const query = sourceCountsQuerySchema.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: "Invalid list" }, 400);
+    return c.json({ counts: await loadSourceCounts(db, query.data.list) });
+  });
 
   app.post("/feedback", async (c) => {
     const body = feedbackRequestSchema.safeParse(await c.req.json().catch(() => undefined));

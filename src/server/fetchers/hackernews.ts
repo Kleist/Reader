@@ -1,12 +1,11 @@
 import { z } from "zod";
-import { fetchArticleContent } from "./content.ts";
+import { fetchArticleContents } from "./content.ts";
 import { type Fetch, httpGet } from "./http.ts";
 import type { HostLookup } from "./publicUrl.ts";
 import type { FetchedArticle } from "./store.ts";
 import { httpUrl } from "./url.ts";
 
 const API = "https://hacker-news.firebaseio.com/v0";
-const CONTENT_CONCURRENCY = 4;
 
 const storyIds = z.array(z.number().int().positive());
 
@@ -78,29 +77,17 @@ export async function fetchHackerNews(
       ? await options.skipContent(needContent.map((entry) => entry.externalId))
       : new Set<string>();
   const toFetch = needContent.filter((entry) => !skipped.has(entry.externalId));
-  const fetched = new Map<string, string | null>();
-  let next = 0;
-  const worker = async () => {
-    while (next < toFetch.length) {
-      const entry = toFetch[next];
-      next += 1;
-      if (entry?.safeUrl) {
-        fetched.set(
-          entry.externalId,
-          await fetchArticleContent(fetchFn, entry.safeUrl, options.lookup),
-        );
-      }
-    }
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(CONTENT_CONCURRENCY, toFetch.length) }, () => worker()),
+  const fetched = await fetchArticleContents(
+    fetchFn,
+    toFetch.flatMap(({ safeUrl }) => (safeUrl === null ? [] : [safeUrl])),
+    options.lookup,
   );
   return stories.map(({ story, title, externalId, safeUrl }) => ({
     externalId,
     title,
     url: safeUrl ?? `https://news.ycombinator.com/item?id=${story.id}`,
     author: story.by ?? null,
-    contentHtml: story.text || fetched.get(externalId) || null,
+    contentHtml: story.text || (safeUrl && fetched.get(safeUrl)) || null,
     publishedAt: story.time === undefined ? null : new Date(story.time * 1000),
   }));
 }

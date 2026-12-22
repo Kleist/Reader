@@ -5,12 +5,16 @@ type Props = {
   sources: readonly Source[];
   /** The chosen source, or undefined for all of them. */
   value: number | undefined;
+  /** Articles per source in this list; undefined until loaded. */
+  counts: ReadonlyMap<number, number> | undefined;
   onChange: (sourceId: number | undefined) => void;
 };
 
 /** Narrows an article list to one source. Hidden when there is nothing to choose between. */
-export function SourceFilter({ sources, value, onChange }: Props) {
+export function SourceFilter({ sources, value, counts, onChange }: Props) {
   if (sources.length < 2 && value === undefined) return null;
+  const withCount = (title: string, count: number) => (counts ? `${title} (${count})` : title);
+  const total = sources.reduce((sum, source) => sum + (counts?.get(source.id) ?? 0), 0);
   return (
     <select
       aria-label="Filter by source"
@@ -20,10 +24,10 @@ export function SourceFilter({ sources, value, onChange }: Props) {
         value === undefined ? "border-gray-700 text-gray-300" : "border-sky-500 text-sky-300"
       }`}
     >
-      <option value="">All sources</option>
+      <option value="">{withCount("All sources", total)}</option>
       {sources.map((source) => (
         <option key={source.id} value={source.id}>
-          {source.title}
+          {withCount(source.title, counts?.get(source.id) ?? 0)}
         </option>
       ))}
     </select>
