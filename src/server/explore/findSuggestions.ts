@@ -1,4 +1,4 @@
-import { and, eq, isNotNull, ne, or, sql } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, isNotNull, ne, or, sql } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { sources, suggestions } from "../../db/schema.ts";
 import { type SuggestionReason, suggestionReasons } from "../../shared/explore.ts";
@@ -59,7 +59,9 @@ export async function findSuggestions(
         missing -= 1;
       }
     } catch (error) {
-      log.error(`explore: looking for ${reason} suggestions failed:`, error);
+      // Drizzle puts the query's parameters, so what the owner reads, in its message.
+      const cause = error instanceof DrizzleQueryError ? error.cause : error;
+      log.error(`explore: looking for ${reason} suggestions failed:`, cause);
     }
   }
   if (visited > 0) log.info(`explore: ${visited} sites visited, ${added} suggestions added`);

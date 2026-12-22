@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { format } from "node:util";
+import { eq, sql as raw } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createDb, type Tx } from "../../db/client.ts";
 import { inRollback } from "../../db/rollback.ts";
@@ -233,6 +234,21 @@ describe.runIf(url)("findSuggestions", () => {
         "fine.example",
         "Broken",
       ]);
+    });
+  });
+
+  it("does not log what the owner reads when storing fails", async () => {
+    await inEmptyExplore(async (tx) => {
+      await addArticle(tx, "hackernews", { url: "https://private.example/a" });
+      // Makes the insert, and only the insert, fail.
+      await tx.execute(raw`alter table suggestions drop column title`);
+      const logged: string[] = [];
+      const log = { ...quiet, error: (...args: unknown[]) => logged.push(format(...args)) };
+      await tx
+        .transaction((nested) => findSuggestions(nested, web().fetchFn, log, publicLookup))
+        .catch(() => {});
+      expect(logged.join("\n")).toContain("hackernews suggestions failed");
+      expect(logged.join("\n")).not.toContain("private.example/feed");
     });
   });
 
