@@ -166,3 +166,40 @@ test("collapses previously read patch in thread card and only rates all unread r
   await expect(page.getByRole("button", { name: threadCard.title })).toBeVisible();
   await expect.poll(() => undone).toEqual([{ articleId: 202 }, { articleId: 203 }]);
 });
+
+test("names each patch on a series card", async ({ page }) => {
+  const mail = (id: number, title: string, read = false) => ({
+    id,
+    title,
+    author: "Dev Example",
+    url: null,
+    publishedAt: "2026-12-20T10:00:00Z",
+    contentHtml: `<pre>Mail ${id}</pre>`,
+    read,
+  });
+  const series: ArticleCard = {
+    ...threadCard,
+    title: "[PATCH 0/2] media: widget: Add streams",
+    messages: [
+      mail(301, "[PATCH 0/2] media: widget: Add streams"),
+      mail(302, "[PATCH 1/2] media: widget: Prepare", true),
+      mail(303, "[PATCH 2/2] media: widget: Add stream support"),
+      mail(304, "Re: [PATCH 2/2] media: widget: Add stream support"),
+    ],
+  };
+  await page.route("**/api/queue", (route) => route.fulfill({ json: { articles: [series] } }));
+  await openFirstArticle(page);
+
+  const unread = page.getByTestId("thread-message-unread");
+  // The cover letter's subject is the card's heading already.
+  await expect(unread.nth(0).getByRole("heading")).toHaveCount(0);
+  await expect(unread.nth(1).getByRole("heading")).toHaveText(
+    "[PATCH 2/2] media: widget: Add stream support",
+  );
+  await expect(unread.nth(2).getByRole("heading")).toHaveText(
+    "Re: [PATCH 2/2] media: widget: Add stream support",
+  );
+  await expect(page.getByTestId("thread-message-read")).toContainText(
+    "[PATCH 1/2] media: widget: Prepare",
+  );
+});

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { ArticleCard } from "../shared/reader.ts";
+import { cleanThreadTitle } from "../shared/threads.ts";
 import { formatLkmlFragment, isLoreUrl } from "./lkml.ts";
 import { RatingBadge } from "./RatingBadge.tsx";
 import { sanitizeArticleHtml } from "./sanitize.ts";
@@ -96,6 +97,8 @@ export function ArticleView({
         {messages.map((message) => {
           const messageDate = message.publishedAt ? formatDate(message.publishedAt) : null;
           const messageHref = webUrl(message.url);
+          // Says which patch of a series this is, or is about.
+          const subject = cleanThreadTitle(message.title) === article.title ? null : message.title;
           if (message.read) {
             return (
               <details
@@ -112,6 +115,7 @@ export function ArticleView({
                       ▸
                     </span>
                     <span className="truncate">
+                      {subject && <span className="block truncate text-gray-200">{subject}</span>}
                       <span className="font-medium text-gray-300">
                         {message.author ?? "Unknown"}
                       </span>
@@ -155,6 +159,7 @@ export function ArticleView({
               data-testid="thread-message-unread"
               className="mt-6 border-t border-gray-800 pt-5"
             >
+              {subject && <h3 className="mb-1 text-base font-semibold text-gray-100">{subject}</h3>}
               <header className="flex flex-wrap items-baseline justify-between gap-2 text-sm text-gray-400">
                 <p>
                   <span className="font-medium text-gray-200">{message.author ?? "Unknown"}</span>
