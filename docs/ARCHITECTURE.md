@@ -11,7 +11,9 @@ menu view to the one before.
 
 Every list can be narrowed to one source. The server filters (`?source=<id>`),
 because the queue and history responses are capped. Each view keeps its own
-filter until the app is reloaded.
+filter until the app is reloaded. The picker shows how many articles each
+source has in that list, in full (`GET /api/source-counts?list=<list>`); in the
+queue, a mailing-list thread counts once.
 
 | Gesture           | Meaning                            |
 | ----------------- | ---------------------------------- |
