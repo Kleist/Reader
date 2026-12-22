@@ -1,11 +1,12 @@
 import { and, DrizzleQueryError, eq, inArray } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articles, sources } from "../../db/schema.ts";
-import { fetchArticleContents, plainText } from "./content.ts";
+import { fetchArticleContents } from "./content.ts";
 import { type FeedValidators, fetchFeed } from "./feed.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
 import { type FetchedArticle, storeArticles } from "./store.ts";
+import { isTeaser, withTeaser } from "./teaser.ts";
 
 export type Logger = Pick<Console, "info" | "error">;
 type Source = typeof sources.$inferSelect;
@@ -25,22 +26,6 @@ async function storedIds(
     .from(articles)
     .where(and(eq(articles.sourceId, source.id), inArray(articles.externalId, externalIds)));
   return new Set(existing.map((row) => row.externalId));
-}
-
-/** Longest plain text taken for a teaser of the linked page, not an article of its own. */
-const MAX_TEASER_CHARS = 300;
-
-/** Whether a feed gave no content, or only a line or two of text without any markup. */
-function isTeaser(contentHtml: string | null): boolean {
-  return (
-    contentHtml === null || (contentHtml.length <= MAX_TEASER_CHARS && !contentHtml.includes("<"))
-  );
-}
-
-/** The page's content, led by the feed's teaser unless the page says the same. */
-function withTeaser(teaser: string | null, content: string): string {
-  if (teaser === null || plainText(content).includes(plainText(teaser))) return content;
-  return `<p>${teaser}</p>${content}`;
 }
 
 /**
