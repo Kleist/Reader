@@ -44,7 +44,9 @@ The mapping lives in `src/shared/feedback.ts`.
 
 Most sources are RSS or Atom, handled by one generic feed fetcher:
 
-- DR: section RSS feeds.
+- DR: section RSS feeds, `https://www.dr.dk/nyheder/service/feeds/<section>`:
+  `indland`, `udland`, `politik`, `penge`, `viden`, `kultur`, `sporten` and
+  others. `allenyheder`, despite its name, is only the short news.
 - Blogs: their feeds.
 - LKML and other kernel lists: targeted `lore.kernel.org` Atom feeds (a
   subsystem list or a search query), not the full firehose of over 1,000
@@ -57,6 +59,12 @@ Most sources are RSS or Atom, handled by one generic feed fetcher:
   default and unified diffs syntax-highlighted. Which lists and queries the
   owner follows is private, like every other subscription, and lives only in
   the database.
+
+When a feed gives only a headline, or a teaser of plain text up to 300
+characters, the linked page is fetched once and its article extracted, as for
+Hacker News below. The teaser stays, above the page's text unless that repeats
+it. At most the 100 newest such articles in a run get their page's text; the
+rest of a longer feed keeps only the teaser.
 
 Hacker News has its own fetcher (official API): the top 30 stories, keyed by
 item id. For link stories without inline text, it also fetches the linked page

@@ -369,3 +369,9 @@ export async function fetchArticleContents(
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, queue.length) }, worker));
   return contents;
 }
+
+/** The text of an HTML fragment, with every run of whitespace as one space. */
+export function plainText(html: string): string {
+  const { document } = parseHTML(`<!doctype html><html><body>${html}</body></html>`);
+  return (document.body.textContent ?? "").replace(/\s+/g, " ").trim();
+}
