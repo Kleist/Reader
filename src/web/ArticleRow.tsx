@@ -13,6 +13,7 @@ import {
   swipeThreshold,
 } from "./gestures.ts";
 import { RatingBadge } from "./RatingBadge.tsx";
+import { SourceLabel } from "./SourceLabel.tsx";
 
 type Drag = {
   pointerId: number;
@@ -197,7 +198,7 @@ export function ArticleRow({
             {article.title}
           </span>
           <span className="mt-1 block text-xs text-gray-400">
-            <span className="font-medium text-sky-400">{article.sourceTitle}</span>
+            <SourceLabel article={article} />
             {article.author && ` · ${article.author}`}
             {date && (
               <>

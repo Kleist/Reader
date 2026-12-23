@@ -15,3 +15,9 @@ export function isImageUrl(url: string | null): boolean {
   const safe = webUrl(url);
   return safe !== null && IMAGE_PATH.test(new URL(safe).pathname);
 }
+
+/** The site a web link points to, without `www.`, or null when `url` is not a web link. */
+export function siteName(url: string | null): string | null {
+  const safe = webUrl(url);
+  return safe === null ? null : new URL(safe).hostname.replace(/^www\./, "");
+}

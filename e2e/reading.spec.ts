@@ -17,6 +17,33 @@ test("shows one article at a time with its source", async ({ page }) => {
   await expect(page.getByText(`${syntheticArticles.length} left`)).toBeVisible();
 });
 
+test("shows which site an article is from, in the list and when reading", async ({ page }) => {
+  await page.goto("/");
+  const row = page.getByRole("listitem").filter({ hasText: title(3) });
+  await expect(row).toContainText("Hacker News · example.net");
+  await row.getByRole("button").first().click();
+  const article = page.getByRole("article", { name: title(3) });
+  await expect(article.locator("header")).toContainText("Hacker News · example.net");
+});
+
+test("shows no site for mailing lists, or when the source is named after it", async ({ page }) => {
+  const [first] = syntheticArticles;
+  if (!first) throw new Error("No synthetic articles");
+  await page.route("**/api/queue", (route) =>
+    route.fulfill({
+      json: {
+        articles: [
+          { ...first, id: 101, sourceTitle: "Example.com", url: "https://www.example.com/a" },
+          { ...first, id: 102, sourceTitle: "A list", url: "https://lore.kernel.org/list/1/" },
+        ],
+      },
+    }),
+  );
+  await page.goto("/");
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByTestId("article-site")).toHaveCount(0);
+});
+
 test("shows the model's predicted score on the article", async ({ page }) => {
   await openFirstArticle(page);
   await expect(page.getByRole("heading", articleHeading(0))).toBeVisible();
