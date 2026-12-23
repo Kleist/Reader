@@ -1,0 +1,1 @@
+ALTER TYPE "public"."explore_reason" ADD VALUE 'lemmy' BEFORE 'liked';

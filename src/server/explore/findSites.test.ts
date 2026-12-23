@@ -23,12 +23,24 @@ const postHtml = `<h1>A post</h1>${"<p>The post itself, long enough to be taken 
 
 /**
  * The web as the tests see it: every page advertises /feed on its own host,
- * except on hosts named in `without`. `smallWeb` is the directory's lines.
+ * except on hosts named in `without`. `smallWeb` is the directory's lines,
+ * and `lemmy` the communities on every page of the list of them.
  */
-function web({ smallWeb = [], without = [] }: { smallWeb?: string[]; without?: string[] } = {}) {
+function web({
+  smallWeb = [],
+  without = [],
+  lemmy = [],
+}: {
+  smallWeb?: string[];
+  without?: string[];
+  lemmy?: unknown[];
+} = {}) {
   const requested: string[] = [];
   const fetchFn: Fetch = async (input) => {
     const target = new URL(String(input));
+    if (target.pathname === "/api/v3/community/list") {
+      return Response.json({ communities: lemmy.map((community) => ({ community })) });
+    }
     requested.push(target.href);
     if (target.href === SMALL_WEB_URL) return new Response(smallWeb.join("\n"));
     if (target.hostname === "posts.example") {
@@ -121,7 +133,8 @@ describe.runIf(url)("findSites", () => {
   it("finds sites that liked articles link to, with their newest posts", async () => {
     await inEmptyExplore(async (tx) => {
       const html = `<a href="https://own.example/more">own</a> <a href="https://github.com/x/y">code</a>
-        <a class="x" href='https://www.friend.example/unsubscribe/token?a=1'>friend</a> <a href="/x">rel</a>`;
+        <a class="x" href='https://www.friend.example/unsubscribe/token?a=1'>friend</a> <a href="/x">rel</a>
+        submitted by <a href="https://lemmy.example/u/ann">ann</a> to <a href="https://lemmy.example/c/moss">moss</a>`;
       const liked = await addArticle(tx, "feed", {
         url: "https://own.example/1",
         contentHtml: html,
@@ -193,6 +206,49 @@ describe.runIf(url)("findSites", () => {
       expect(await rowsFor(tx, "random")).toMatchObject([
         { site: "stranger.example", followed: false, viaTitle: null },
       ]);
+    });
+  });
+
+  it("finds Lemmy communities by their own server's feed", async () => {
+    await inEmptyExplore(async (tx) => {
+      const community = (name: string, address: string, nsfw = false) => ({
+        name,
+        title: `The ${name}`,
+        nsfw,
+        actor_id: address,
+      });
+      const { fetchFn, requested } = web({
+        lemmy: [
+          community("moss", "https://one.example/c/moss"),
+          community("radio", "https://one.example/c/radio"),
+          community("gone", "https://gone.example/c/gone"),
+          community("adult", "https://one.example/c/adult", true),
+          community("plain", "http://one.example/c/plain"),
+          community("kbin", "https://other.example/m/kbin"),
+        ],
+      });
+      const lemmyWeb: Fetch = async (input, init) => {
+        const target = new URL(String(input));
+        const served = await fetchFn(input, init);
+        return target.host === "one.example" && target.pathname.startsWith("/feeds/c/")
+          ? new Response(feedXml("One - community"))
+          : served;
+      };
+      await findSites(tx, lemmyWeb, quiet, publicLookup);
+
+      const rows = (await rowsFor(tx, "lemmy")).sort((a, b) => a.site.localeCompare(b.site));
+      expect(rows).toMatchObject([
+        // Its front page advertises a feed, but not the community's.
+        { site: "gone.example/c/gone", sourceId: null },
+        {
+          site: "one.example/c/moss",
+          title: "The moss (one.example)",
+          url: "https://one.example/feeds/c/moss.xml",
+          followed: false,
+        },
+        { site: "one.example/c/radio", followed: false },
+      ]);
+      expect(requested).not.toContain("https://gone.example/");
     });
   });
 

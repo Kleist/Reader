@@ -164,7 +164,7 @@ export const exploreReason = pgEnum("explore_reason", exploreReasons);
  */
 export const exploredSites = pgTable("explored_sites", {
   id: bigserial({ mode: "number" }).primaryKey(),
-  /** Host name without `www.`. */
+  /** Host name without `www.`, and the path for a Lemmy community: many share a host. */
   site: text().notNull().unique(),
   reason: exploreReason().notNull(),
   /** Title of the article that led here; null for a random pick. */

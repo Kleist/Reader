@@ -13,6 +13,7 @@ import {
   swipeThreshold,
 } from "./gestures.ts";
 import { RatingBadge } from "./RatingBadge.tsx";
+import { SourceLabel } from "./SourceLabel.tsx";
 
 type Drag = {
   pointerId: number;
@@ -33,6 +34,8 @@ function foundText({ reason, viaTitle }: Found): string {
   switch (reason) {
     case "random":
       return "Picked at random";
+    case "lemmy":
+      return "Picked at random from Lemmy";
     case "liked":
       return `Linked from “${viaTitle}”, which you liked`;
     case "hackernews":
@@ -195,7 +198,7 @@ export function ArticleRow({
             {article.title}
           </span>
           <span className="mt-1 block text-xs text-gray-400">
-            <span className="font-medium text-sky-400">{article.sourceTitle}</span>
+            <SourceLabel article={article} />
             {article.author && ` · ${article.author}`}
             {date && (
               <>

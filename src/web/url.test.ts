@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isImageUrl, webUrl } from "./url.ts";
+import { isImageUrl, siteName, webUrl } from "./url.ts";
 
 describe("webUrl", () => {
   it("keeps http and https links", () => {
@@ -53,5 +53,18 @@ describe("isImageUrl", () => {
     ]) {
       expect(isImageUrl(url), String(url)).toBe(false);
     }
+  });
+});
+
+describe("siteName", () => {
+  it("gives the host without www, keeping other subdomains", () => {
+    expect(siteName("https://www.example.com/a?b=c")).toBe("example.com");
+    expect(siteName("http://blog.example.org:8080/")).toBe("blog.example.org");
+  });
+
+  it("gives nothing for links that are not web links", () => {
+    expect(siteName(null)).toBeNull();
+    expect(siteName("not a url")).toBeNull();
+    expect(siteName("javascript:alert(1)")).toBeNull();
   });
 });

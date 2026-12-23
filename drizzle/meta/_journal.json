@@ -78,6 +78,13 @@
       "when": 1797973927348,
       "tag": "0010_explore",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797974843656,
+      "tag": "0011_lemmy",
+      "breakpoints": true
     }
   ]
 }

@@ -71,6 +71,16 @@ function asFeed(page: Page): FoundFeed | null {
   }
 }
 
+/** The feed at exactly this URL, or null when there is none worth following. */
+export async function feedAt(
+  fetchFn: Fetch,
+  url: string,
+  lookup?: HostLookup,
+): Promise<FoundFeed | null> {
+  const page = await getPublicText(fetchFn, url, lookup);
+  return page && asFeed(page);
+}
+
 /** The feeds a web page advertises, except those of its comments. */
 function advertisedFeeds(page: Page): string[] {
   try {
@@ -105,8 +115,7 @@ export async function findFeed(
     for (const advertised of advertisedFeeds(page).slice(0, FEEDS_PER_PAGE)) {
       if (tried.has(advertised)) continue;
       tried.add(advertised);
-      const feedPage = await getPublicText(fetchFn, advertised, lookup);
-      const found = feedPage && asFeed(feedPage);
+      const found = await feedAt(fetchFn, advertised, lookup);
       if (found) return found;
     }
   }
