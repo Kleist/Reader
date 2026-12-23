@@ -13,6 +13,14 @@ const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family
 const url = process.env.DATABASE_URL;
 const atom = readFileSync(new URL("fixtures/atom.xml", import.meta.url), "utf8");
 
+/** A Lemmy community's feed with one post, as Lemmy 0.19 writes it. */
+const lemmyFeed = (guid: string, link: string, body = "") => `<?xml version="1.0"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>Moss</title><item>
+<title>About moss</title><link>https://lemmy.example/post/1</link><guid>${guid}</guid>
+<description><![CDATA[submitted by <a href="https://home.example/u/ann">ann</a> to <a href="https://lemmy.example/c/moss">moss</a><br>5 points | <a href="https://lemmy.example/post/1">2 comments</a><br><a href="${link}">${link}</a>${body}]]></description>
+<enclosure url="${link}" type="text/html" length="0"/>
+<dc:creator>https://home.example/u/ann</dc:creator></item></channel></rss>`;
+
 describe.runIf(url)("fetchAllSources", () => {
   const { db, sql } = createDb(url ?? "");
   afterAll(() => sql.end());
@@ -298,6 +306,25 @@ describe.runIf(url)("fetchAllSources", () => {
     });
   });
 
+  it("shows a Lemmy post as it is when the page it links to can't be read", async () => {
+    await inRollback(db, async (tx) => {
+      const [source] = await tx
+        .insert(sources)
+        .values({ kind: "feed", title: "Moss", url: "https://lemmy.example/feeds/c/moss.xml" })
+        .returning();
+      if (!source) throw new Error("no source");
+      const link = "https://93.184.215.14/moss";
+      const fetchFn: Fetch = async (input) =>
+        String(input) === source.url
+          ? new Response(lemmyFeed("1", link))
+          : new Response("no", { status: 403 });
+      await fetchSource(tx, fetchFn, source, publicLookup);
+      const [post] = await tx.select().from(articles).where(eq(articles.sourceId, source.id));
+      expect(post).toMatchObject({ url: link, author: "ann@home.example" });
+      expect(post?.contentHtml).toContain(`<a href="${link}">${link}</a>`);
+    });
+  });
+
   describe("with articles an older reader version stored", () => {
     const PAGES = "https://93.184.215.14"; // An IP address, so that the tests need no DNS.
     const page = `<!doctype html><html><body><article><p>${"The full text of a synthetic article. ".repeat(20)}</p></article></body></html>`;
@@ -419,6 +446,76 @@ describe.runIf(url)("fetchAllSources", () => {
         await fetchSource(tx, fetchFn, source, publicLookup);
         expect(pages).toEqual([`${PAGES}/9001`]);
         expect((await contents(tx, source.id)).get("9001")).toContain("The full text");
+      });
+    });
+
+    it("updates the posts of a site on trial once, without adding others", async () => {
+      await inRollback(db, async (tx) => {
+        const trial = (title: string) => ({
+          kind: "feed" as const,
+          title,
+          url: `https://${title}.example/feed`,
+          followed: false,
+        });
+        const source = await addOutdated(tx, trial("trial"), ["known"]);
+        const dead = await addOutdated(tx, trial("dead"), ["known"]);
+        // More newer posts than pages are read in a run.
+        const names = [...Array.from({ length: 101 }, (_, i) => `other${i}`), "known"];
+        const items = names.map(
+          (name, i) =>
+            `<item><guid>${name}</guid><link>${PAGES}/${name}</link><pubDate>${new Date(Date.UTC(2026, 5, 1, 0, -i)).toUTCString()}</pubDate></item>`,
+        );
+        const requested: string[] = [];
+        const fetchFn: Fetch = async (input) => {
+          requested.push(String(input));
+          if (String(input) === dead.url) return new Response("gone", { status: 410 });
+          return String(input) === source.url
+            ? new Response(
+                `<rss version="2.0"><channel><title>T</title>${items.join("")}</channel></rss>`,
+                { headers: { ETag: '"v1"' } },
+              )
+            : new Response(page, html);
+        };
+        const log = { info: () => {}, error: () => {} };
+        await fetchAllSources(tx, fetchFn, log, publicLookup);
+        await fetchAllSources(tx, fetchFn, log, publicLookup);
+
+        expect(requested.filter((url) => url === source.url)).toHaveLength(1);
+        expect(requested.filter((url) => url === dead.url)).toHaveLength(1);
+        expect(requested.filter((url) => url.startsWith(PAGES))).toContain(`${PAGES}/known`);
+        expect(requested.filter((url) => url.includes("/other"))).toEqual([]);
+        const stored = await contents(tx, source.id);
+        expect([...stored.keys()]).toEqual(["known"]);
+        expect(stored.get("known")).toContain("The full text");
+        // Once it is followed, its next fetch must not be answered "not modified".
+        const [row] = await tx.select().from(sources).where(eq(sources.id, source.id));
+        expect(row?.etag).toBeNull();
+      });
+    });
+
+    it("adds the linked article to stored Lemmy posts, and keeps it once the page is gone", async () => {
+      await inRollback(db, async (tx) => {
+        const source = await addOutdated(
+          tx,
+          { kind: "feed", title: "Moss", url: "https://lemmy.example/feeds/c/moss.xml" },
+          ["full-1"],
+        );
+        const xml = lemmyFeed("full-1", `${PAGES}/moss`, "<p>My own view.</p>");
+        let gone = false;
+        const fetchFn: Fetch = async (input) =>
+          String(input) === source.url
+            ? new Response(xml)
+            : gone
+              ? new Response("gone", { status: 410 })
+              : new Response(page, html);
+        await fetchSource(tx, fetchFn, source, publicLookup);
+        const stored = (await contents(tx, source.id)).get("full-1");
+        expect(stored).toMatch(/^submitted by .*My own view\..*<hr>.*The full text/s);
+
+        gone = true;
+        await tx.update(articles).set({ readerVersion: 0 }).where(eq(articles.sourceId, source.id));
+        await fetchSource(tx, fetchFn, source, publicLookup);
+        expect((await contents(tx, source.id)).get("full-1")).toBe(stored);
       });
     });
   });

@@ -38,7 +38,7 @@ export const sources = pgTable(
     enabled: boolean().notNull().default(true),
     /**
      * False for a site Explore found, until the owner likes one of its articles. Till then it
-     * is not fetched again, and its articles show in Explore instead of the queue.
+     * gets no new articles, and those it has show in Explore instead of the queue.
      */
     followed: boolean().notNull().default(true),
     /** Validators from the last feed response, sent back for a conditional GET. */

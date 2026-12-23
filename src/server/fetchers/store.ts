@@ -10,8 +10,9 @@ import { isTeaserSql } from "./teaser.ts";
  * a fix of its own for them.
  *
  * 1: parent links of mails; the linked page for feeds with only teasers.
+ * 2: the linked article in Lemmy posts.
  */
-export const READER_VERSION = 1;
+export const READER_VERSION = 2;
 
 /** An article as read from a source, before it is stored. */
 export type FetchedArticle = {
@@ -24,6 +25,8 @@ export type FetchedArticle = {
   author: string | null;
   contentHtml: string | null;
   publishedAt: Date | null;
+  /** For a post about an article elsewhere: where that is, and what to show above its text. */
+  linked?: { url: string; intro: string } | undefined;
 };
 
 /** Postgres refuses text with a NUL character, and one such article would lose the whole batch. */

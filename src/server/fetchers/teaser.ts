@@ -16,6 +16,11 @@ export function isTeaserSql(contentHtml: AnyColumn | SQL): SQL<boolean> {
   return sql<boolean>`(${contentHtml} is null or (length(${contentHtml}) <= ${MAX_TEASER_CHARS} and strpos(${contentHtml}, '<') = 0))`;
 }
 
+/** The linked article's text below what the post itself says. */
+export function withIntro(intro: string, content: string): string {
+  return `${intro}<hr>${content}`;
+}
+
 /** The page's content, led by the feed's teaser unless the page says the same. */
 export function withTeaser(teaser: string | null, content: string): string {
   if (teaser === null || plainText(content).includes(plainText(teaser))) return content;

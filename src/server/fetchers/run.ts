@@ -1,4 +1,4 @@
-import { and, DrizzleQueryError, eq, inArray } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, exists, inArray, lt, or } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articles, sources } from "../../db/schema.ts";
 import { fetchArticleContents } from "./content.ts";
@@ -6,8 +6,14 @@ import { type FeedValidators, fetchFeed } from "./feed.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
 import type { HostLookup } from "./publicUrl.ts";
-import { type FetchedArticle, markUpToDate, outdatedArticles, storeArticles } from "./store.ts";
-import { isTeaser, withTeaser } from "./teaser.ts";
+import {
+  type FetchedArticle,
+  markUpToDate,
+  outdatedArticles,
+  READER_VERSION,
+  storeArticles,
+} from "./store.ts";
+import { isTeaser, withIntro, withTeaser } from "./teaser.ts";
 
 export type Logger = Pick<Console, "info" | "error">;
 type Source = typeof sources.$inferSelect;
@@ -36,32 +42,51 @@ type Outdated = Awaited<ReturnType<typeof outdatedArticles>>;
 type Reading = { articles: FetchedArticle[]; validators: FeedValidators; postponed: string[] };
 
 /**
- * Some feeds, such as DR's, give only a headline, a link and at most a teaser. Reads the
- * linked page of each such article, newest first, so there is something to read and to
- * rank on. The teaser is never lost: it can be the feed author's own remark, and the
- * page no more than a cookie wall. Articles in `upToDate` are left as they are.
+ * Some feeds, such as DR's, give only a headline, a link and at most a teaser, and Lemmy
+ * posts are often about an article elsewhere. Reads the linked page of each such article,
+ * newest first, so there is something to read and to rank on. The teaser is never lost: it
+ * can be the feed author's own remark, and the page no more than a cookie wall. Articles
+ * in `upToDate` are left as they are.
  */
 export async function withLinkedContent(
   fetchFn: Fetch,
   fetched: FetchedArticle[],
   upToDate: ReadonlySet<string>,
   lookup?: HostLookup,
-): Promise<{ articles: FetchedArticle[]; overLimit: string[] }> {
-  const linked = fetched
-    .filter(({ externalId, contentHtml }) => isTeaser(contentHtml) && !upToDate.has(externalId))
+): Promise<{
+  articles: FetchedArticle[];
+  overLimit: string[];
+  /** Posts whose linked article could not be had. */
+  unreadable: ReadonlySet<string>;
+}> {
+  const pages = fetched
+    .filter(
+      ({ externalId, contentHtml, linked }) =>
+        (linked || isTeaser(contentHtml)) && !upToDate.has(externalId),
+    )
     .toSorted((a, b) => (b.publishedAt?.valueOf() ?? 0) - (a.publishedAt?.valueOf() ?? 0))
-    .flatMap(({ externalId, url }) => (url === null ? [] : [[externalId, url] as const]));
-  const urls = new Map(linked.slice(0, MAX_LINKED_PAGES));
+    .flatMap(({ externalId, url, linked }) => {
+      const page = linked?.url ?? url;
+      return page === null ? [] : [[externalId, page] as const];
+    });
+  const urls = new Map(pages.slice(0, MAX_LINKED_PAGES));
   const contents = await fetchArticleContents(fetchFn, [...urls.values()], lookup);
   return {
-    articles: fetched.map((article) => {
+    articles: fetched.map(({ linked, ...article }) => {
       const url = urls.get(article.externalId);
       const content = url === undefined ? null : contents.get(url);
-      return content
-        ? { ...article, contentHtml: withTeaser(article.contentHtml, content) }
-        : article;
+      if (!content) return article;
+      const contentHtml = linked
+        ? withIntro(linked.intro, content)
+        : withTeaser(article.contentHtml, content);
+      return { ...article, contentHtml };
     }),
-    overLimit: linked.map(([id]) => id).filter((id) => !urls.has(id)),
+    unreadable: new Set(
+      fetched.flatMap(({ externalId, linked }) =>
+        linked && urls.has(externalId) && !contents.get(linked.url) ? [externalId] : [],
+      ),
+    ),
+    overLimit: pages.map(([id]) => id).filter((id) => !urls.has(id)),
   };
 }
 
@@ -88,15 +113,30 @@ async function readFeed(
   const gone = [...outdated.values()].flatMap(({ full, ...article }) =>
     full || listed.has(article.externalId) ? [] : [article],
   );
-  const { articles: read, overLimit } = await withLinkedContent(
+  // A site on trial gets no new articles, so their pages need not be read either.
+  const wanted = source.followed
+    ? feed.articles
+    : feed.articles.filter((article) => outdated.has(article.externalId));
+  const {
+    articles: read,
+    overLimit,
+    unreadable,
+  } = await withLinkedContent(
     fetchFn,
-    [...feed.articles, ...gone],
+    [...wanted, ...gone],
     await upToDateIds(db, source, [...listed], outdated),
     lookup,
   );
   const postponed = new Set(overLimit.filter((id) => outdated.has(id)));
   return {
-    articles: read.filter((article) => !postponed.has(article.externalId)),
+    articles: read
+      .filter((article) => !postponed.has(article.externalId))
+      // Without content the stored one is kept, which may have the text of a page now gone.
+      .map((article) =>
+        unreadable.has(article.externalId) && outdated.has(article.externalId)
+          ? { ...article, contentHtml: null }
+          : article,
+      ),
     validators: feed.validators,
     postponed: [...postponed],
   };
@@ -127,6 +167,7 @@ async function read(
 /**
  * Fetches one source, stores its new articles and returns how many there were. Articles
  * it stored before READER_VERSION was last raised are brought up to date on the way.
+ * That is all that happens to a source on trial in Explore: it gets no new articles.
  */
 export async function fetchSource(
   db: Executor,
@@ -144,7 +185,8 @@ export async function fetchSource(
   if (outdated.size > 0) await markUpToDate(db, source.id, postponed);
   await db
     .update(sources)
-    .set({ ...validators, lastFetchedAt: new Date() })
+    // Kept validators would hide the articles left out once the source is followed.
+    .set({ ...(source.followed && validators), lastFetchedAt: new Date() })
     .where(
       source.kind === "feed" && source.url !== null
         ? and(eq(sources.id, source.id), eq(sources.url, source.url))
@@ -154,7 +196,8 @@ export async function fetchSource(
 }
 
 /**
- * Fetches every enabled source the owner follows, one at a time. A source that fails is logged and
+ * Fetches every enabled source the owner follows, one at a time, and those on trial in
+ * Explore whose articles an older READER_VERSION read. A source that fails is logged and
  * skipped, and keeps its old `last_fetched_at`; the others are fetched regardless.
  */
 export async function fetchAllSources(
@@ -163,10 +206,14 @@ export async function fetchAllSources(
   log: Logger,
   lookup?: HostLookup,
 ): Promise<void> {
+  const outdated = db
+    .select({ id: articles.id })
+    .from(articles)
+    .where(and(eq(articles.sourceId, sources.id), lt(articles.readerVersion, READER_VERSION)));
   const enabled = await db
     .select()
     .from(sources)
-    .where(and(eq(sources.enabled, true), eq(sources.followed, true)));
+    .where(and(eq(sources.enabled, true), or(eq(sources.followed, true), exists(outdated))));
   let added = 0;
   let failed = 0;
   for (const source of enabled) {
@@ -177,6 +224,9 @@ export async function fetchAllSources(
       // Drizzle puts the query's parameters, so whole articles, in its message.
       const reason = error instanceof DrizzleQueryError ? error.cause : error;
       log.error(`fetch: source ${source.id} failed:`, reason);
+      // One try is enough for a site on trial, or a dead one would be fetched forever. If even
+      // this fails the database is down, and the next run tries again.
+      if (!source.followed) await markUpToDate(db, source.id, []).catch(() => {});
     }
   }
   log.info(`fetch: ${enabled.length} sources, ${added} new articles, ${failed} failed`);

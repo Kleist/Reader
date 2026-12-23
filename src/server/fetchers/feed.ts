@@ -11,6 +11,7 @@ type FeedItem = {
   url: string | undefined;
   author: string | undefined;
   contentHtml: string | undefined;
+  linked?: FetchedArticle["linked"];
   published: string | undefined;
 };
 
@@ -106,6 +107,7 @@ function toArticles(items: FeedItem[]): FetchedArticle[] {
       url: httpUrl(item.url),
       author: item.author?.trim() || null,
       contentHtml: item.contentHtml?.trim() || null,
+      ...(item.linked && { linked: item.linked }),
       publishedAt: parseDate(item.published),
     };
   });
@@ -115,6 +117,22 @@ function toArticles(items: FeedItem[]): FetchedArticle[] {
 function creatorName(creator: string | undefined): string | undefined {
   const [, server, name] = /^https?:\/\/([^/]+)\/u\/([^/?#]+)$/.exec(creator?.trim() ?? "") ?? [];
   return name === undefined ? creator : `${name}@${server}`;
+}
+
+/**
+ * What a Lemmy post links to, if anything but an image. Lemmy writes who sent it, the
+ * votes and a link to the comments, then the link, then what the sender wrote. Without
+ * the link in the middle, the rest introduces the linked article.
+ */
+function lemmyLink(
+  description: string | undefined,
+  enclosure: string | undefined,
+): FetchedArticle["linked"] {
+  const url = httpUrl(enclosure);
+  if (!url || !description || !/<a href="[^"]*\/[uc]\/[^"]*">/.test(description)) return undefined;
+  const [before, ...after] = description.split(`<br><a href="${enclosure}">${enclosure}</a>`);
+  if (!before || after.length !== 1) return undefined;
+  return { url, intro: `${before}${after[0]}` };
 }
 
 /** The fields Reader needs, from whichever feed format the document is. */
@@ -127,14 +145,18 @@ function readFeed(xml: string): {
     case "rss":
       return {
         title: parsed.feed.title,
-        items: (parsed.feed.items ?? []).map((item) => ({
-          id: item.guid?.value,
-          title: item.title,
-          url: item.link,
-          author: creatorName(item.dc?.creators?.[0]) ?? personName(item.authors?.[0]),
-          contentHtml: item.content?.encoded ?? item.description,
-          published: item.pubDate ?? item.dc?.dates?.[0],
-        })),
+        items: (parsed.feed.items ?? []).map((item) => {
+          const linked = lemmyLink(item.description, item.enclosures?.[0]?.url);
+          return {
+            id: item.guid?.value,
+            title: item.title,
+            url: linked?.url ?? item.link,
+            author: creatorName(item.dc?.creators?.[0]) ?? personName(item.authors?.[0]),
+            contentHtml: item.content?.encoded ?? item.description,
+            linked,
+            published: item.pubDate ?? item.dc?.dates?.[0],
+          };
+        }),
       };
     case "rdf":
       return {

@@ -25,6 +25,54 @@ describe("parseFeed", () => {
     expect(article?.author).toBe("ann@home.example");
   });
 
+  describe("of a Lemmy post", () => {
+    const byline = `submitted by <a href="https://home.example/u/ann">ann</a> to <a href="https://lemmy.example/c/moss">moss</a><br>5 points | <a href="https://lemmy.example/post/1">2 comments</a>`;
+    const post = (description: string, enclosure = "") =>
+      parseFeed(`<?xml version="1.0"?>
+<rss version="2.0"><channel><title>Moss</title><item><title>A post</title>
+<link>https://lemmy.example/post/1</link><guid>https://lemmy.example/post/1</guid>
+<description><![CDATA[${description}]]></description>${enclosure}</item></channel></rss>`)[0];
+
+    it("tells the article it links to from what the sender wrote", () => {
+      const url = "https://site.example/moss?a=1&b=2";
+      const article = post(
+        `${byline}<br><a href="${url}">${url}</a><p>My own view.</p>`,
+        `<enclosure url="${url.replace("&", "&amp;")}" type="text/html" length="0"/>`,
+      );
+      expect(article?.url).toBe(url);
+      expect(article?.linked).toEqual({ url, intro: `${byline}<p>My own view.</p>` });
+    });
+
+    it("knows a post sent from another kind of server", () => {
+      const url = "https://site.example/moss";
+      const article = post(
+        `${byline.replace("/u/ann", "/users/ann")}<br><a href="${url}">${url}</a>`,
+        `<enclosure url="${url}" type="text/html" length="0"/>`,
+      );
+      expect(article?.linked?.url).toBe(url);
+    });
+
+    it("leaves pictures and posts without a link alone", () => {
+      const image = "https://site.example/moss.png";
+      for (const article of [
+        post(`${byline}<p>Just text.</p>`),
+        post(
+          `${byline}<br><a href="${image}"><img src="${image}"/></a>`,
+          `<enclosure url="${image}" type="image/png" length="0"/>`,
+        ),
+      ]) {
+        expect(article?.url).toBe("https://lemmy.example/post/1");
+        expect(article?.linked).toBeUndefined();
+      }
+    });
+
+    it("does not take the enclosure of another feed, such as a podcast, for one", () => {
+      const url = "https://site.example/1.mp3";
+      const enclosure = `<enclosure url="${url}" type="audio/mpeg" length="1"/>`;
+      expect(post(`Episode 1<br><a href="${url}">${url}</a>`, enclosure)?.linked).toBeUndefined();
+    });
+  });
+
   it("reads RSS 2.0 items, falling back to the link as id", () => {
     expect(parseFeed(fixture("rss.xml"))).toEqual([
       {

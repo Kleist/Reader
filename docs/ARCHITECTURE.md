@@ -64,7 +64,9 @@ When a feed gives only a headline, or a teaser of plain text up to 300
 characters, the linked page is fetched once and its article extracted, as for
 Hacker News below. The teaser stays, above the page's text unless that repeats
 it. At most the 100 newest such articles in a run get their page's text; the
-rest of a longer feed keeps only the teaser.
+rest of a longer feed keeps only the teaser. A Lemmy post about an article
+elsewhere is treated the same: it links to that article, whose text goes below
+who sent the post, a link to the comments and whatever the sender wrote.
 
 Hacker News has its own fetcher (official API): the top 30 stories, keyed by
 item id. For link stories without inline text, it also fetches the linked page
@@ -168,7 +170,6 @@ have unrated posts:
 - **Lemmy:** blind picks from the 500 busiest communities on Lemmy, an open
   Reddit-like network, as listed by lemmy.world. Reddit itself closed its feeds
   and API in 2026. A community is followed through its own server's feed.
-  A post there that only links elsewhere is shown as just that link.
 - **Liked:** sites that liked articles link to, most linked first. Only their
   front page is visited, since opening the link itself could do something,
   such as unsubscribe the owner.
@@ -183,12 +184,14 @@ fetched behind that guard too, as their sites were not chosen by hand.
 
 A usable feed becomes a source with `followed` false and its three newest posts
 as ordinary articles, so rating, undo, embedding and ranking work as for any
-other. Such a source is not fetched again or listed among the sources. Liking
-one of its posts sets `followed`, which makes it an ordinary source; undoing
-that like takes it back. The kinds take turns in the list, so what resembles
-past likes does not push the random picks down. Once every post of a site is rated without a like, the
-site makes room for another. `explored_sites` holds one row per site visited, so
-none comes up twice; one without a usable feed is tried again after a week.
+other. Such a source is not listed among the sources and gets no new posts. It
+is only fetched again, in one attempt, to bring its posts up to date when
+`READER_VERSION` is raised. Liking one of its posts sets `followed`, which makes
+it an ordinary source; undoing that like takes it back. The kinds take turns in
+the list, so what resembles past likes does not push the random picks down. Once
+every post of a site is rated without a like, the site makes room for another.
+`explored_sites` holds one row per site visited, so none comes up twice; one
+without a usable feed is tried again after a week.
 
 ## Privacy
 
