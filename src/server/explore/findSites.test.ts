@@ -87,7 +87,10 @@ describe.runIf(url)("findSites", () => {
   async function addArticle(
     tx: Tx,
     kind: "feed" | "hackernews",
-    article: { url: string; contentHtml?: string; title?: string },
+    {
+      feedUrl,
+      ...article
+    }: { url: string; contentHtml?: string; title?: string; feedUrl?: string },
   ) {
     count += 1;
     const [source] = await tx
@@ -95,7 +98,7 @@ describe.runIf(url)("findSites", () => {
       .values({
         kind,
         title: "s",
-        url: kind === "feed" ? `https://own${count}.example/feed` : null,
+        url: kind === "feed" ? (feedUrl ?? `https://own${count}.example/feed`) : null,
       })
       .returning({ id: sources.id });
     if (!source) throw new Error("no source");
@@ -175,6 +178,19 @@ describe.runIf(url)("findSites", () => {
       expect(posts).toHaveLength(POSTS_PER_SITE);
       // The feed has only headlines, so the posts' own pages are read.
       expect(posts[0]?.contentHtml).toContain("The post itself");
+    });
+  });
+
+  it("finds the site a liked Lemmy post links to, not the server it is on", async () => {
+    await inEmptyExplore(async (tx) => {
+      const liked = await addArticle(tx, "feed", {
+        feedUrl: "https://lemmy.example/feeds/c/moss.xml",
+        url: "https://linked.example/moss",
+        contentHtml: `<a href="https://lemmy.example/post/1">2 comments</a>`,
+      });
+      await recordFeedback(tx, { articleId: liked, gesture: "love" });
+      await findSites(tx, web().fetchFn, quiet, publicLookup);
+      expect((await rowsFor(tx, "liked")).map((row) => row.site)).toEqual(["linked.example"]);
     });
   });
 

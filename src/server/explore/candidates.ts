@@ -48,6 +48,9 @@ const LEMMY_LIST_URL =
  */
 const LEMMY_PAGES = 10;
 
+/** The feed of a Lemmy community. */
+const LEMMY_FEED = /^https?:\/\/[^/]+\/feeds\/c\/[^/]+\.xml/;
+
 const lemmyCommunities = z.object({
   communities: z.array(
     z.object({
@@ -126,6 +129,7 @@ export async function likedCandidates(db: Executor): Promise<Candidate[]> {
     .select({
       title: articles.title,
       url: articles.url,
+      feedUrl: sources.url,
       origins: sql<string[]>`array(
         select distinct lower(link[1])
         from regexp_matches(${articles.contentHtml}, ${LINK_ORIGIN}, 'gi') as link
@@ -133,14 +137,20 @@ export async function likedCandidates(db: Executor): Promise<Candidate[]> {
     })
     .from(latest)
     .innerJoin(articles, eq(articles.id, latest.articleId))
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
     .where(and(eq(latest.label, 1), isNotNull(articles.contentHtml)))
     .orderBy(desc(latest.eventId))
     .limit(LIKED_LIMIT);
   const found = new Map<string, Candidate & { articles: number }>();
   for (const article of liked) {
-    const own = httpUrl(article.url ?? undefined);
+    const page = httpUrl(article.url ?? undefined);
+    // A Lemmy post has the address of the article it links to, on a site worth a look.
+    const lemmyFeed = LEMMY_FEED.test(article.feedUrl ?? "") ? article.feedUrl : null;
+    const own = lemmyFeed ?? page;
+    const origins =
+      lemmyFeed && page ? [...article.origins, new URL(page).origin] : article.origins;
     const linked = new Map(
-      article.origins.flatMap((origin) => {
+      origins.flatMap((origin) => {
         const url = httpUrl(`${origin}/`);
         return url ? [[siteOf(url), url] as const] : [];
       }),
