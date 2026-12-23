@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { foundSchema } from "./explore.ts";
 import { feedbackFor, type Gesture, gestures } from "./feedback.ts";
 
 /**
@@ -21,6 +22,8 @@ export const articleHeadlineSchema = z.object({
    * model can use.
    */
   score: z.number().min(0).max(1).nullable(),
+  /** Only in Explore: how the article's site was found. */
+  found: foundSchema.optional(),
 });
 export type ArticleHeadline = z.infer<typeof articleHeadlineSchema>;
 
@@ -93,7 +96,7 @@ export const sourceCountsResponseSchema = z.object({ counts: z.array(sourceCount
 /** Body of GET /api/articles/:id. */
 export const articleResponseSchema = z.object({ article: articleCardSchema });
 
-/** Body of GET /api/queue. */
+/** Body of GET /api/queue and /api/explore. */
 export const queueResponseSchema = z.object({ articles: z.array(articleCardSchema) });
 
 /** The most articles one GET /api/history or /api/loved response carries. */
@@ -127,6 +130,8 @@ export interface ReaderClient {
   fetchArticle(articleId: number): Promise<ArticleCard>;
   /** Unrated articles, best first. */
   fetchQueue(filter?: ListFilter): Promise<ArticleCard[]>;
+  /** Unrated articles from sites the owner does not follow, best first. */
+  fetchExplore(): Promise<ArticleCard[]>;
   /** All articles marked for read later, most likely interesting first. */
   fetchReadingList(filter?: ListFilter): Promise<ArticleHeadline[]>;
   /** Rated articles, most recently rated first; only loved ones if `loved`. */
@@ -172,8 +177,13 @@ export function createMemoryReaderClient(articles: readonly ArticleCard[]) {
     async fetchQueue(filter = {}) {
       return articles.filter(
         (article) =>
-          !unreadArticleIds(article).every((id) => ratings.has(id)) && matches(article, filter),
+          !article.found &&
+          !unreadArticleIds(article).every((id) => ratings.has(id)) &&
+          matches(article, filter),
       );
+    },
+    async fetchExplore() {
+      return articles.filter((article) => article.found && !ratings.has(article.id));
     },
     async fetchReadingList(filter = {}) {
       return articles

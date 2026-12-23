@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { fetchArticleContents, type HostLookup } from "./content.ts";
+import { fetchArticleContents } from "./content.ts";
 import { type Fetch, httpGet } from "./http.ts";
+import type { HostLookup } from "./publicUrl.ts";
 import type { FetchedArticle } from "./store.ts";
 import { httpUrl } from "./url.ts";
 

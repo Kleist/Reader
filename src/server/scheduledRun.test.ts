@@ -66,6 +66,42 @@ describe.runIf(url)("createScheduledRun", () => {
     });
   });
 
+  it("looks for sites for Explore, also without an embedding key", async () => {
+    await inRollback(db, async (tx) => {
+      const { log, errors } = recordingLog();
+      await createScheduledRun(tx, notModified, undefined, log)();
+      // The directory of sites answers 304 too, which is as far as it gets without a network.
+      expect(errors.map(([line]) => line)).toEqual(["explore: looking for random sites failed:"]);
+    });
+  });
+
+  it("embeds the posts it found for Explore", async () => {
+    await inRollback(db, async (tx) => {
+      const embedded: string[] = [];
+      const recording: Embed = async (texts) => {
+        embedded.push(...texts);
+        return embed(texts);
+      };
+      const { log } = recordingLog();
+      const found = "Post of a stranger";
+      // The directory is read once the sources are fetched and embedded.
+      const fetchFn = async (input: string | URL | Request) => {
+        if (String(input).includes("smallweb")) {
+          const [source] = await tx
+            .insert(sources)
+            .values({ kind: "feed", title: "s", url: "https://s.example/", followed: false })
+            .returning({ id: sources.id });
+          await tx
+            .insert(articles)
+            .values({ sourceId: source?.id ?? 0, externalId: "found", title: found });
+        }
+        return notModified();
+      };
+      await createScheduledRun(tx, fetchFn, { embed: recording, model: "fake" }, log)();
+      expect(embedded.join("\n")).toContain(found);
+    });
+  });
+
   it("logs a failed embed as an embed failure", async () => {
     await inRollback(db, async (tx) => {
       await addArticle(tx);

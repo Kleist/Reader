@@ -5,6 +5,7 @@ import { fetchArticleContents } from "./content.ts";
 import { type FeedValidators, fetchFeed } from "./feed.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
+import type { HostLookup } from "./publicUrl.ts";
 import { type FetchedArticle, markUpToDate, outdatedArticles, storeArticles } from "./store.ts";
 import { isTeaser, withTeaser } from "./teaser.ts";
 
@@ -40,17 +41,18 @@ type Reading = { articles: FetchedArticle[]; validators: FeedValidators; postpon
  * rank on. The teaser is never lost: it can be the feed author's own remark, and the
  * page no more than a cookie wall. Articles in `upToDate` are left as they are.
  */
-async function withLinkedContent(
+export async function withLinkedContent(
   fetchFn: Fetch,
   fetched: FetchedArticle[],
   upToDate: ReadonlySet<string>,
+  lookup?: HostLookup,
 ): Promise<{ articles: FetchedArticle[]; overLimit: string[] }> {
   const linked = fetched
     .filter(({ externalId, contentHtml }) => isTeaser(contentHtml) && !upToDate.has(externalId))
     .toSorted((a, b) => (b.publishedAt?.valueOf() ?? 0) - (a.publishedAt?.valueOf() ?? 0))
     .flatMap(({ externalId, url }) => (url === null ? [] : [[externalId, url] as const]));
   const urls = new Map(linked.slice(0, MAX_LINKED_PAGES));
-  const contents = await fetchArticleContents(fetchFn, [...urls.values()]);
+  const contents = await fetchArticleContents(fetchFn, [...urls.values()], lookup);
   return {
     articles: fetched.map((article) => {
       const url = urls.get(article.externalId);
@@ -73,12 +75,14 @@ async function readFeed(
   fetchFn: Fetch,
   source: Source,
   outdated: Outdated,
+  lookup?: HostLookup,
 ): Promise<Reading> {
   if (!source.url) throw new Error("feed source has no URL");
   const feed = await fetchFeed(
     fetchFn,
     source.url,
     outdated.size > 0 ? undefined : { etag: source.etag, lastModified: source.lastModified },
+    lookup,
   );
   const listed = new Set(feed.articles.map((article) => article.externalId));
   const gone = [...outdated.values()].flatMap(({ full, ...article }) =>
@@ -88,6 +92,7 @@ async function readFeed(
     fetchFn,
     [...feed.articles, ...gone],
     await upToDateIds(db, source, [...listed], outdated),
+    lookup,
   );
   const postponed = new Set(overLimit.filter((id) => outdated.has(id)));
   return {
@@ -102,13 +107,15 @@ async function read(
   fetchFn: Fetch,
   source: Source,
   outdated: Outdated,
+  lookup?: HostLookup,
 ): Promise<Reading> {
   switch (source.kind) {
     case "feed":
-      return readFeed(db, fetchFn, source, outdated);
+      return readFeed(db, fetchFn, source, outdated, lookup);
     case "hackernews":
       return {
         articles: await fetchHackerNews(fetchFn, 30, {
+          ...(lookup && { lookup }),
           skipContent: (externalIds) => upToDateIds(db, source, externalIds, outdated),
         }),
         validators: { etag: null, lastModified: null },
@@ -121,9 +128,18 @@ async function read(
  * Fetches one source, stores its new articles and returns how many there were. Articles
  * it stored before READER_VERSION was last raised are brought up to date on the way.
  */
-export async function fetchSource(db: Executor, fetchFn: Fetch, source: Source): Promise<number> {
+export async function fetchSource(
+  db: Executor,
+  fetchFn: Fetch,
+  source: Source,
+  lookup?: HostLookup,
+): Promise<number> {
   const outdated = await outdatedArticles(db, source.id);
-  const { articles: fetched, validators, postponed } = await read(db, fetchFn, source, outdated);
+  const {
+    articles: fetched,
+    validators,
+    postponed,
+  } = await read(db, fetchFn, source, outdated, lookup);
   const added = await storeArticles(db, source.id, fetched);
   if (outdated.size > 0) await markUpToDate(db, source.id, postponed);
   await db
@@ -138,16 +154,24 @@ export async function fetchSource(db: Executor, fetchFn: Fetch, source: Source):
 }
 
 /**
- * Fetches every enabled source, one at a time. A source that fails is logged and
+ * Fetches every enabled source the owner follows, one at a time. A source that fails is logged and
  * skipped, and keeps its old `last_fetched_at`; the others are fetched regardless.
  */
-export async function fetchAllSources(db: Executor, fetchFn: Fetch, log: Logger): Promise<void> {
-  const enabled = await db.select().from(sources).where(eq(sources.enabled, true));
+export async function fetchAllSources(
+  db: Executor,
+  fetchFn: Fetch,
+  log: Logger,
+  lookup?: HostLookup,
+): Promise<void> {
+  const enabled = await db
+    .select()
+    .from(sources)
+    .where(and(eq(sources.enabled, true), eq(sources.followed, true)));
   let added = 0;
   let failed = 0;
   for (const source of enabled) {
     try {
-      added += await fetchSource(db, fetchFn, source);
+      added += await fetchSource(db, fetchFn, source, lookup);
     } catch (error) {
       failed += 1;
       // Drizzle puts the query's parameters, so whole articles, in its message.

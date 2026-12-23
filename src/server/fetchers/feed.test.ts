@@ -1,10 +1,20 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { decodeBody, fetchFeed, parseFeed } from "./feed.ts";
+import { decodeText, fetchFeed, parseFeed, parseTitledFeed } from "./feed.ts";
 import type { Fetch } from "./http.ts";
+import type { HostLookup } from "./publicUrl.ts";
+
+const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 
 const fixture = (name: string) =>
   readFileSync(new URL(`fixtures/${name}`, import.meta.url), "utf8");
+
+describe("parseTitledFeed", () => {
+  it("reads the feed's own title from RSS and Atom", () => {
+    expect(parseTitledFeed(fixture("rss.xml")).title).toBe("Example News: Science");
+    expect(parseTitledFeed(fixture("atom.xml")).title).toBe("Example Blog");
+  });
+});
 
 describe("parseFeed", () => {
   it("reads RSS 2.0 items, falling back to the link as id", () => {
@@ -105,7 +115,12 @@ describe("fetchFeed", () => {
       requested.push(String(input));
       return new Response(fixture("atom.xml"));
     };
-    const { articles } = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom");
+    const { articles } = await fetchFeed(
+      fetchFn,
+      "https://blog.example.org/feed.atom",
+      undefined,
+      publicLookup,
+    );
     expect(requested).toEqual(["https://blog.example.org/feed.atom"]);
     expect(articles.map((a) => a.title)).toEqual(["Writing a parser", "Untitled thoughts"]);
   });
@@ -121,38 +136,71 @@ describe("fetchFeed", () => {
       });
     };
 
-    const first = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom");
+    const first = await fetchFeed(
+      fetchFn,
+      "https://blog.example.org/feed.atom",
+      undefined,
+      publicLookup,
+    );
     expect(first.articles).toHaveLength(2);
     expect(first.validators).toEqual({ etag, lastModified });
 
-    const second = await fetchFeed(fetchFn, "https://blog.example.org/feed.atom", first.validators);
+    const second = await fetchFeed(
+      fetchFn,
+      "https://blog.example.org/feed.atom",
+      first.validators,
+      publicLookup,
+    );
     expect(second).toEqual({ articles: [], validators: { etag, lastModified } });
+  });
+
+  it("does not follow a redirect to a private host", async () => {
+    const requested: string[] = [];
+    const fetchFn: Fetch = async (input) => {
+      requested.push(String(input));
+      return new Response(null, { status: 302, headers: { Location: "http://127.0.0.1/feed" } });
+    };
+    await expect(
+      fetchFeed(fetchFn, "https://blog.example.org/feed", undefined, publicLookup),
+    ).rejects.toThrow(/not public/);
+    expect(requested).toEqual(["https://blog.example.org/feed"]);
+  });
+
+  it("refuses an enormous feed", async () => {
+    const fetchFn: Fetch = async () =>
+      new Response("x", { headers: { "Content-Length": String(1024 ** 3) } });
+    await expect(
+      fetchFeed(fetchFn, "https://blog.example.org/feed", undefined, publicLookup),
+    ).rejects.toThrow(/larger than/);
   });
 });
 
-describe("decodeBody", () => {
-  const latin1 = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+describe("decodeText", () => {
+  const bytes = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
 
-  it("uses the charset from Content-Type", async () => {
-    const response = new Response(latin1("<title>Grøn omstilling</title>"), {
-      headers: { "Content-Type": "application/rss+xml; charset=ISO-8859-1" },
-    });
-    expect(await decodeBody(response)).toBe("<title>Grøn omstilling</title>");
+  it("uses the charset from Content-Type", () => {
+    expect(
+      decodeText(
+        bytes("<title>Grøn omstilling</title>"),
+        "application/rss+xml; charset=ISO-8859-1",
+      ),
+    ).toBe("<title>Grøn omstilling</title>");
   });
 
-  it("uses the encoding from the XML declaration", async () => {
+  it("uses the encoding from the XML declaration", () => {
     const xml = '<?xml version="1.0" encoding="windows-1252"?><title>Grøn</title>';
-    expect(await decodeBody(new Response(latin1(xml)))).toBe(xml);
+    expect(decodeText(bytes(xml), null)).toBe(xml);
   });
 
-  it("defaults to UTF-8", async () => {
-    expect(await decodeBody(new Response("<title>Grøn</title>"))).toBe("<title>Grøn</title>");
+  it("defaults to UTF-8", () => {
+    expect(decodeText(new TextEncoder().encode("<title>Grøn</title>"), null)).toBe(
+      "<title>Grøn</title>",
+    );
   });
 
-  it("falls back to UTF-8 for an unknown charset", async () => {
-    const response = new Response("<title>Grøn</title>", {
-      headers: { "Content-Type": "text/xml; charset=x-unknown" },
-    });
-    expect(await decodeBody(response)).toBe("<title>Grøn</title>");
+  it("falls back to UTF-8 for an unknown charset", () => {
+    expect(
+      decodeText(new TextEncoder().encode("<title>Grøn</title>"), "text/xml; charset=x-unknown"),
+    ).toBe("<title>Grøn</title>");
   });
 });

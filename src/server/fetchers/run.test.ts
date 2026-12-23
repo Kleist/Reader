@@ -6,8 +6,10 @@ import { createDb, type Tx } from "../../db/client.ts";
 import { inRollback } from "../../db/rollback.ts";
 import { articles, sources } from "../../db/schema.ts";
 import type { Fetch } from "./http.ts";
+import type { HostLookup } from "./publicUrl.ts";
 import { fetchAllSources, fetchSource, type Logger } from "./run.ts";
 
+const publicLookup: HostLookup = async () => [{ address: "93.184.216.34", family: 4 }];
 const url = process.env.DATABASE_URL;
 const atom = readFileSync(new URL("fixtures/atom.xml", import.meta.url), "utf8");
 
@@ -23,6 +25,7 @@ describe.runIf(url)("fetchAllSources", () => {
           { kind: "feed", title: "Broken", url: "https://broken.example.com/feed" },
           { kind: "feed", title: "Working", url: "https://blog.example.org/feed" },
           { kind: "feed", title: "Off", url: "https://off.example.com/feed", enabled: false },
+          { kind: "feed", title: "Trial", url: "https://trial.example.com/feed", followed: false },
         ])
         .returning({ id: sources.id });
       const ids = rows.map((r) => r.id);
@@ -36,9 +39,10 @@ describe.runIf(url)("fetchAllSources", () => {
       };
       const log = { info: vi.fn<Logger["info"]>(), error: vi.fn<Logger["error"]>() };
 
-      await fetchAllSources(tx, fetchFn, log);
+      await fetchAllSources(tx, fetchFn, log, publicLookup);
 
       expect(requested).not.toContain("https://off.example.com/feed");
+      expect(requested).not.toContain("https://trial.example.com/feed");
       expect(log.error).toHaveBeenCalledWith(
         `fetch: source ${brokenId} failed:`,
         expect.any(Error),
@@ -53,7 +57,7 @@ describe.runIf(url)("fetchAllSources", () => {
         .from(sources)
         .where(inArray(sources.id, ids))
         .orderBy(sources.id);
-      expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false]);
+      expect(fetchedAt.map((s) => s.lastFetchedAt !== null)).toEqual([false, true, false, false]);
     });
   });
 
@@ -75,7 +79,9 @@ describe.runIf(url)("fetchAllSources", () => {
         error: (...args: unknown[]) => logged.push(format(...args)),
       };
 
-      await tx.transaction((nested) => fetchAllSources(nested, fetchFn, log)).catch(() => {});
+      await tx
+        .transaction((nested) => fetchAllSources(nested, fetchFn, log, publicLookup))
+        .catch(() => {});
 
       expect(logged).toHaveLength(1);
       expect(logged[0]).not.toContain("Private headline");
@@ -97,8 +103,8 @@ describe.runIf(url)("fetchAllSources", () => {
       };
       const log = { info: vi.fn<Logger["info"]>(), error: vi.fn<Logger["error"]>() };
 
-      await fetchAllSources(tx, fetchFn, log);
-      await fetchAllSources(tx, fetchFn, log);
+      await fetchAllSources(tx, fetchFn, log, publicLookup);
+      await fetchAllSources(tx, fetchFn, log, publicLookup);
 
       expect(conditional).toEqual([null, '"v1"']);
       const stored = await tx
@@ -125,7 +131,7 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response(null, { status: 304 });
       };
 
-      await fetchSource(tx, fetchFn, source);
+      await fetchSource(tx, fetchFn, source, publicLookup);
 
       const [stored] = await tx.select().from(sources).where(eq(sources.id, source.id));
       expect(stored).toMatchObject({ enabled: false, title: "Renamed", etag: '"v1"' });
@@ -148,7 +154,7 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response(atom, { headers: { ETag: '"stale-etag"' } });
       };
 
-      await fetchSource(tx, fetchFn, source);
+      await fetchSource(tx, fetchFn, source, publicLookup);
 
       const [stored] = await tx.select().from(sources).where(eq(sources.id, source.id));
       expect(stored).toMatchObject({
@@ -194,8 +200,8 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response("not found", { status: 404 });
       };
 
-      expect(await fetchSource(tx, fetchFn, source)).toBe(1);
-      expect(await fetchSource(tx, fetchFn, source)).toBe(0);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(1);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(0);
       expect(requested.filter((entry) => entry === pageUrl)).toHaveLength(1);
       const [stored] = await tx
         .select({ contentHtml: articles.contentHtml })
@@ -234,8 +240,8 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response(page, { headers: { "Content-Type": "text/html; charset=utf-8" } });
       };
 
-      expect(await fetchSource(tx, fetchFn, source)).toBe(5);
-      expect(await fetchSource(tx, fetchFn, source)).toBe(0);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(5);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(0);
 
       expect(requested).toEqual([
         feedUrl,
@@ -283,7 +289,7 @@ describe.runIf(url)("fetchAllSources", () => {
         return new Response(null, { status: 404 });
       };
 
-      expect(await fetchSource(tx, fetchFn, source)).toBe(102);
+      expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(102);
 
       expect(pages).toHaveLength(100);
       expect(pages[0]).toBe("https://93.184.215.14/101");
@@ -343,8 +349,8 @@ describe.runIf(url)("fetchAllSources", () => {
           return new Response(rss, { headers: { ETag: '"v1"' } });
         };
 
-        expect(await fetchSource(tx, fetchFn, source)).toBe(0);
-        expect(await fetchSource(tx, fetchFn, source)).toBe(0);
+        expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(0);
+        expect(await fetchSource(tx, fetchFn, source, publicLookup)).toBe(0);
 
         expect(conditional).toEqual([null, '"v1"']);
         expect(pages.toSorted()).toEqual([`${PAGES}/gone`, `${PAGES}/listed`]);
@@ -382,7 +388,7 @@ describe.runIf(url)("fetchAllSources", () => {
         };
         const run = async () => {
           const [row] = await tx.select().from(sources).where(eq(sources.id, source.id));
-          if (row) await fetchSource(tx, fetchFn, row);
+          if (row) await fetchSource(tx, fetchFn, row, publicLookup);
         };
         await run();
         expect(pages).toHaveLength(100);
@@ -409,8 +415,8 @@ describe.runIf(url)("fetchAllSources", () => {
           pages.push(target);
           return new Response(page, html);
         };
-        await fetchSource(tx, fetchFn, source);
-        await fetchSource(tx, fetchFn, source);
+        await fetchSource(tx, fetchFn, source, publicLookup);
+        await fetchSource(tx, fetchFn, source, publicLookup);
         expect(pages).toEqual([`${PAGES}/9001`]);
         expect((await contents(tx, source.id)).get("9001")).toContain("The full text");
       });

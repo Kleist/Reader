@@ -9,7 +9,7 @@ Rows in a list can be swiped too. The view and the open article live in the
 browser history, so Back returns from an article to its list, and from one
 menu view to the one before.
 
-Every list can be narrowed to one source. The server filters (`?source=<id>`),
+Every list but Explore can be narrowed to one source. The server filters (`?source=<id>`),
 because the queue and history responses are capped. Each view keeps its own
 filter until the app is reloaded. The picker shows how many articles each
 source has in that list, in full (`GET /api/source-counts?list=<list>`); in the
@@ -152,14 +152,45 @@ then. An article Voyage refuses is
 logged by id and skipped until the server restarts, so it can't block the
 rest. The key is the `VOYAGE_API_KEY` Fly secret; without it nothing is
 embedded. Article text is sent to Voyage, so it sees what the owner
-subscribes to, not what they swipe; the account opts out of training on it
+subscribes to and what Explore found, not what they swipe; the account opts out of training on it
 (SETUP.md).
+
+## Explore
+
+The ranking only sorts what the owner already follows, so Explore shows posts
+from sites they don't, in a list that works like the queue. At the end of each
+scheduled run, `src/server/explore/` tops up to five sites of each kind that
+have unrated posts:
+
+- **Random:** a blind pick from Kagi Small Web, a public directory of about
+  47,000 personal sites. It ignores the owner's ratings on purpose: this is
+  the way out of the bubble.
+- **Liked:** sites that liked articles link to, most linked first. Only their
+  front page is visited, since opening the link itself could do something,
+  such as unsubscribe the owner.
+- **Hacker News:** sites behind fetched stories, liked ones first, then those
+  that turn up most.
+
+Each candidate is visited to find a feed (`<link rel="alternate">` on the page
+or the site's front page) with a post in the last year. At most five sites of
+each kind are visited per run, behind the same private-host guard as linked
+articles, and no new one is started after two minutes. Followed feeds are
+fetched behind that guard too, as their sites were not chosen by hand.
+
+A usable feed becomes a source with `followed` false and its three newest posts
+as ordinary articles, so rating, undo, embedding and ranking work as for any
+other. Such a source is not fetched again or listed among the sources. Liking
+one of its posts sets `followed`, which makes it an ordinary source; undoing
+that like takes it back. The kinds take turns in the list, so what resembles
+past likes does not push the random picks down. Once every post of a site is rated without a like, the
+site makes room for another. `explored_sites` holds one row per site visited, so
+none comes up twice; one without a usable feed is tried again after a week.
 
 ## Privacy
 
 The code is public; the owner's data is not.
 
-- Subscriptions, articles and feedback exist only in the database.
+- Subscriptions, explored sites, articles and feedback exist only in the database.
 - Secrets exist only as Fly and GitHub secrets.
 - Tests and previews use synthetic data, never a copy of production.
 - Single user: login with GitHub (OAuth web flow), allowlisted to the

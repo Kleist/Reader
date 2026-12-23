@@ -16,6 +16,7 @@ import {
   uniqueIndex,
   vector,
 } from "drizzle-orm/pg-core";
+import { exploreReasons } from "../shared/explore.ts";
 import { gestures } from "../shared/feedback.ts";
 
 export const sourceKind = pgEnum("source_kind", ["feed", "hackernews"]);
@@ -25,7 +26,7 @@ export const sourceKind = pgEnum("source_kind", ["feed", "hackernews"]);
  */
 export const gesture = pgEnum("gesture", [...gestures, "undo"]);
 
-/** A subscription. Private data: lives only in the database, never in git. */
+/** A subscription, or a site on trial in Explore. Private data: lives only in the database, never in git. */
 export const sources = pgTable(
   "sources",
   {
@@ -35,6 +36,11 @@ export const sources = pgTable(
     /** Feed URL for kind=feed; ignored for kind=hackernews. */
     url: text(),
     enabled: boolean().notNull().default(true),
+    /**
+     * False for a site Explore found, until the owner likes one of its articles. Till then it
+     * is not fetched again, and its articles show in Explore instead of the queue.
+     */
+    followed: boolean().notNull().default(true),
     /** Validators from the last feed response, sent back for a conditional GET. */
     etag: text(),
     lastModified: text(),
@@ -147,4 +153,29 @@ export const preferenceModels = pgTable("preference_models", {
   bias: doublePrecision().notNull(),
   /** Learned offset per source id, as { "<source id>": number }. */
   sourceBias: jsonb().$type<Record<string, number>>().notNull(),
+});
+
+export const exploreReason = pgEnum("explore_reason", exploreReasons);
+
+/**
+ * A site Explore looked at, one row per site. Kept for good, so the same site
+ * is not tried again once the owner has rated its posts. Private data, like
+ * `sources`: it says what the owner reads.
+ */
+export const exploredSites = pgTable("explored_sites", {
+  id: bigserial({ mode: "number" }).primaryKey(),
+  /** Host name without `www.`. */
+  site: text().notNull().unique(),
+  reason: exploreReason().notNull(),
+  /** Title of the article that led here; null for a random pick. */
+  viaTitle: text(),
+  /** The source made for it, or null when no feed worth following was found there. */
+  sourceId: bigint({ mode: "number" })
+    .unique()
+    .references(() => sources.id, { onDelete: "cascade" }),
+  /** The article whose like made the owner follow it; undoing that like takes it back. */
+  followedByArticleId: bigint({ mode: "number" }).references(() => articles.id, {
+    onDelete: "set null",
+  }),
+  checkedAt: timestamp({ withTimezone: true }).notNull().defaultNow(),
 });

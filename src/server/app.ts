@@ -5,6 +5,7 @@ import { HTTPException } from "hono/http-exception";
 import type { Executor } from "../db/client.ts";
 import { authRoutes, type FetchFn, requireSession, type SignedInEnv } from "./auth.ts";
 import type { AuthConfig } from "./env.ts";
+import { exploreRoutes } from "./explore/explore.ts";
 import type { LogBuffer } from "./logBuffer.ts";
 import { queueRoutes } from "./queue.ts";
 import { sourcesRoutes } from "./sources.ts";
@@ -33,6 +34,7 @@ export function createApp(config: AppConfig) {
   if (config.db) {
     app.route("/api", queueRoutes(config.db));
     app.route("/api", sourcesRoutes(config.db));
+    app.route("/api", exploreRoutes(config.db));
   }
   // Registered after all API routes and before the production SPA fallback in main.ts,
   // so a mistyped API path is a 404 rather than index.html with status 200.

@@ -62,6 +62,20 @@ export function App() {
     fetchMe().then(setAuth);
   }, []);
 
+  // A like in Explore adds a source, and undoing it takes it away again.
+  const sourcesRequest = useRef(0);
+  const reloadSources = useCallback(() => {
+    sourcesRequest.current += 1;
+    const request = sourcesRequest.current;
+    sourcesClient.listSources().then(
+      (loaded) => {
+        // A like and its undo can overlap: only the latest answer counts.
+        if (sourcesRequest.current === request) setSources(loaded);
+      },
+      (cause: unknown) => console.error(cause),
+    );
+  }, []);
+
   const signedIn = auth.state === "signedIn";
   // Loaded again when the sources dialog closes: it may have changed them.
   useEffect(() => {
@@ -192,6 +206,21 @@ export function App() {
             onOpen={openArticle}
             onClose={closeArticle}
             outbox={outbox}
+          />
+        )}
+        {view === "explore" && (
+          <ReadingView
+            client={client}
+            list="explore"
+            banner={<PreviewBanner />}
+            menuButton={menuButton}
+            active={!sourcesOpen}
+            outbox={outbox}
+            onRatingSent={reloadSources}
+            selectedId={nav.articleId}
+            onOpen={openArticle}
+            onAdvance={replaceArticle}
+            onClose={closeArticle}
           />
         )}
         {view === "logs" && <LogsView banner={<PreviewBanner />} menuButton={menuButton} />}

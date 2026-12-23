@@ -51,6 +51,13 @@ describe("createHttpReaderClient", () => {
     expect(calls[0]?.url).toBe("/api/queue");
   });
 
+  it("reads Explore from the API", async () => {
+    const found = { ...article, found: { reason: "liked" as const, viaTitle: "Way here" } };
+    const { fetchFn, calls } = fakeFetch(Response.json({ articles: [found] }));
+    expect(await createHttpReaderClient(fetchFn).fetchExplore()).toEqual([found]);
+    expect(calls[0]?.url).toBe("/api/explore");
+  });
+
   it("rejects a queue response of the wrong shape", async () => {
     const { fetchFn } = fakeFetch(Response.json({ articles: [{ id: "7" }] }));
     await expect(createHttpReaderClient(fetchFn).fetchQueue()).rejects.toThrow();

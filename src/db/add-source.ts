@@ -1,7 +1,7 @@
 import { requireEnv } from "../server/env.ts";
+import { createSource } from "../server/sources.ts";
 import { createDb } from "./client.ts";
 import { newSourceUsage, parseNewSource } from "./new-source.ts";
-import { sources } from "./schema.ts";
 
 // Adds a subscription from the command line, so no web endpoint is needed for it:
 //   pnpm source:add feed "Example Blog" https://blog.example.org/feed
@@ -14,8 +14,9 @@ if (!source) {
 }
 const { db, sql } = createDb(requireEnv("DATABASE_URL"));
 try {
-  const [row] = await db.insert(sources).values(source).returning({ id: sources.id });
-  console.info(`added source ${row?.id}`);
+  const added = await createSource(db, source);
+  if (added === "duplicate") throw new Error("a source with that URL already exists");
+  console.info(`added source ${added.id}`);
 } finally {
   await sql.end();
 }

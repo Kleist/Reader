@@ -1,4 +1,5 @@
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import type { Found } from "../shared/explore.ts";
 import type { ArticleHeadline } from "../shared/reader.ts";
 import { formatDate } from "./ArticleView.tsx";
 import {
@@ -25,6 +26,18 @@ const FLING_MS = 200;
 
 function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/** How Explore came by an article's site. */
+function foundText({ reason, viaTitle }: Found): string {
+  switch (reason) {
+    case "random":
+      return "Picked at random";
+    case "liked":
+      return `Linked from “${viaTitle}”, which you liked`;
+    case "hackernews":
+      return "Seen on Hacker News";
+  }
 }
 
 /** What a row's swipe stamps say, right and left. */
@@ -191,6 +204,9 @@ export function ArticleRow({
               </>
             )}
           </span>
+          {article.found && (
+            <span className="mt-1 block text-xs text-gray-400">{foundText(article.found)}</span>
+          )}
           <span className="mt-1.5 block">
             <RatingBadge rating={rating} score={article.score} />
           </span>
