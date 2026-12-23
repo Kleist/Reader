@@ -192,7 +192,8 @@ The code is public; the owner's data is not.
 
 - Subscriptions, explored sites, articles and feedback exist only in the database.
 - Secrets exist only as Fly and GitHub secrets.
-- Tests and previews use synthetic data, never a copy of production.
+- Tests use synthetic data, never a copy of production. PR previews run on a
+  copy of production made inside Neon, behind the same login (see Workflow).
 - Single user: login with GitHub (OAuth web flow), allowlisted to the
   owner's numeric GitHub user id, `ALLOWED_GITHUB_USER_ID`. The id, unlike
   the login, survives a rename and can't be re-registered by someone else.
