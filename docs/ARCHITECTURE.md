@@ -157,6 +157,28 @@ embedded. Article text is sent to Voyage, so it sees what the owner
 subscribes to and what Explore found, not what they swipe; the account opts out of training on it
 (SETUP.md).
 
+## Stories
+
+Several sources often report the same news. After embedding, each scheduled run
+puts the new articles in stories (`src/server/stories.ts`, `articles.story_id`):
+
+1. Two articles from different sources that link to the same page, whatever the
+   tracking parameters, are one story. This needs no embeddings.
+2. Otherwise an article joins the story whose articles from at most three days
+   before or after it are most like it, if they are alike enough on average:
+   a cosine similarity of 0.72 for articles on different sites and 0.84 on the
+   same site, whose articles resemble each other anyway. Averaging keeps a chain
+   of loosely related articles from becoming one story, while a story that keeps
+   developing can last longer than three days.
+
+The two numbers come from comparing a day of DR and BBC news embedded with
+`voyage-4-lite`; another embedding model needs others. Two sites in the same
+language were not measured: 0.72 could prove too low for them.
+
+A story is set once and not revised, so changing the threshold only affects
+new articles. Mailing lists are left out, as their threads have cards of their
+own, and so is Explore.
+
 ## Explore
 
 The ranking only sorts what the owner already follows, so Explore shows posts
