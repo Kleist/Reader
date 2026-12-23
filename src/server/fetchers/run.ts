@@ -1,4 +1,4 @@
-import { and, DrizzleQueryError, eq, inArray } from "drizzle-orm";
+import { and, DrizzleQueryError, eq, exists, inArray, lt, or } from "drizzle-orm";
 import type { Executor } from "../../db/client.ts";
 import { articles, sources } from "../../db/schema.ts";
 import { fetchArticleContents } from "./content.ts";
@@ -6,7 +6,13 @@ import { type FeedValidators, fetchFeed } from "./feed.ts";
 import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
 import type { HostLookup } from "./publicUrl.ts";
-import { type FetchedArticle, markUpToDate, outdatedArticles, storeArticles } from "./store.ts";
+import {
+  type FetchedArticle,
+  markUpToDate,
+  outdatedArticles,
+  READER_VERSION,
+  storeArticles,
+} from "./store.ts";
 import { isTeaser, withIntro, withTeaser } from "./teaser.ts";
 
 export type Logger = Pick<Console, "info" | "error">;
@@ -156,6 +162,7 @@ async function read(
 /**
  * Fetches one source, stores its new articles and returns how many there were. Articles
  * it stored before READER_VERSION was last raised are brought up to date on the way.
+ * That is all that happens to a source on trial in Explore: it gets no new articles.
  */
 export async function fetchSource(
   db: Executor,
@@ -169,11 +176,15 @@ export async function fetchSource(
     validators,
     postponed,
   } = await read(db, fetchFn, source, outdated, lookup);
-  const added = await storeArticles(db, source.id, fetched);
+  const toStore = source.followed
+    ? fetched
+    : fetched.filter((article) => outdated.has(article.externalId));
+  const added = await storeArticles(db, source.id, toStore);
   if (outdated.size > 0) await markUpToDate(db, source.id, postponed);
   await db
     .update(sources)
-    .set({ ...validators, lastFetchedAt: new Date() })
+    // Kept validators would hide the articles left out here once the source is followed.
+    .set({ ...(source.followed && validators), lastFetchedAt: new Date() })
     .where(
       source.kind === "feed" && source.url !== null
         ? and(eq(sources.id, source.id), eq(sources.url, source.url))
@@ -183,7 +194,8 @@ export async function fetchSource(
 }
 
 /**
- * Fetches every enabled source the owner follows, one at a time. A source that fails is logged and
+ * Fetches every enabled source the owner follows, one at a time, and those on trial in
+ * Explore whose articles an older READER_VERSION read. A source that fails is logged and
  * skipped, and keeps its old `last_fetched_at`; the others are fetched regardless.
  */
 export async function fetchAllSources(
@@ -192,10 +204,14 @@ export async function fetchAllSources(
   log: Logger,
   lookup?: HostLookup,
 ): Promise<void> {
+  const outdated = db
+    .select({ id: articles.id })
+    .from(articles)
+    .where(and(eq(articles.sourceId, sources.id), lt(articles.readerVersion, READER_VERSION)));
   const enabled = await db
     .select()
     .from(sources)
-    .where(and(eq(sources.enabled, true), eq(sources.followed, true)));
+    .where(and(eq(sources.enabled, true), or(eq(sources.followed, true), exists(outdated))));
   let added = 0;
   let failed = 0;
   for (const source of enabled) {
@@ -206,6 +222,8 @@ export async function fetchAllSources(
       // Drizzle puts the query's parameters, so whole articles, in its message.
       const reason = error instanceof DrizzleQueryError ? error.cause : error;
       log.error(`fetch: source ${source.id} failed:`, reason);
+      // One try is enough for a site on trial, or a dead one would be fetched forever.
+      if (!source.followed) await markUpToDate(db, source.id, []);
     }
   }
   log.info(`fetch: ${enabled.length} sources, ${added} new articles, ${failed} failed`);

@@ -449,6 +449,45 @@ describe.runIf(url)("fetchAllSources", () => {
       });
     });
 
+    it("updates the posts of a site on trial once, without adding others", async () => {
+      await inRollback(db, async (tx) => {
+        const trial = (title: string) => ({
+          kind: "feed" as const,
+          title,
+          url: `https://${title}.example/feed`,
+          followed: false,
+        });
+        const source = await addOutdated(tx, trial("trial"), ["known"]);
+        const dead = await addOutdated(tx, trial("dead"), ["known"]);
+        const items = ["known", "other"].map(
+          (name) => `<item><guid>${name}</guid><link>${PAGES}/${name}</link></item>`,
+        );
+        const requested: string[] = [];
+        const fetchFn: Fetch = async (input) => {
+          requested.push(String(input));
+          if (String(input) === dead.url) return new Response("gone", { status: 410 });
+          return String(input) === source.url
+            ? new Response(
+                `<rss version="2.0"><channel><title>T</title>${items.join("")}</channel></rss>`,
+                { headers: { ETag: '"v1"' } },
+              )
+            : new Response(page, html);
+        };
+        const log = { info: () => {}, error: () => {} };
+        await fetchAllSources(tx, fetchFn, log, publicLookup);
+        await fetchAllSources(tx, fetchFn, log, publicLookup);
+
+        expect(requested.filter((url) => url === source.url)).toHaveLength(1);
+        expect(requested.filter((url) => url === dead.url)).toHaveLength(1);
+        const stored = await contents(tx, source.id);
+        expect([...stored.keys()]).toEqual(["known"]);
+        expect(stored.get("known")).toContain("The full text");
+        // Once it is followed, its next fetch must not be answered "not modified".
+        const [row] = await tx.select().from(sources).where(eq(sources.id, source.id));
+        expect(row?.etag).toBeNull();
+      });
+    });
+
     it("adds the linked article to stored Lemmy posts, and keeps it once the page is gone", async () => {
       await inRollback(db, async (tx) => {
         const source = await addOutdated(
