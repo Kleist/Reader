@@ -43,6 +43,15 @@ describe("parseFeed", () => {
       expect(article?.linked).toEqual({ url, intro: `${byline}<p>My own view.</p>` });
     });
 
+    it("knows a post sent from another kind of server", () => {
+      const url = "https://site.example/moss";
+      const article = post(
+        `${byline.replace("/u/ann", "/users/ann")}<br><a href="${url}">${url}</a>`,
+        `<enclosure url="${url}" type="text/html" length="0"/>`,
+      );
+      expect(article?.linked?.url).toBe(url);
+    });
+
     it("leaves pictures and posts without a link alone", () => {
       const image = "https://site.example/moss.png";
       for (const article of [

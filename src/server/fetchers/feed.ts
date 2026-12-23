@@ -129,7 +129,7 @@ function lemmyLink(
   enclosure: string | undefined,
 ): FetchedArticle["linked"] {
   const url = httpUrl(enclosure);
-  if (!url || !description || !/<a href="[^"]*\/u\/[^"]*">/.test(description)) return undefined;
+  if (!url || !description || !/<a href="[^"]*\/[uc]\/[^"]*">/.test(description)) return undefined;
   const [before, ...after] = description.split(`<br><a href="${enclosure}">${enclosure}</a>`);
   if (!before || after.length !== 1) return undefined;
   return { url, intro: `${before}${after[0]}` };
