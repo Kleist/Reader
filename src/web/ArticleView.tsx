@@ -94,7 +94,7 @@ export function ArticleView({
             )}
           </p>
           <p className="mt-2">
-            <RatingBadge rating={rating} score={article.score} />
+            <RatingBadge rating={rating} score={article.score} publishedAt={article.publishedAt} />
           </p>
         </header>
         {messages.map((message) => {
@@ -217,7 +217,7 @@ export function ArticleView({
           {date && <time dateTime={article.publishedAt ?? undefined}>{date}</time>}
         </p>
         <p className="mt-2">
-          <RatingBadge rating={rating} score={article.score} />
+          <RatingBadge rating={rating} score={article.score} publishedAt={article.publishedAt} />
         </p>
       </header>
       {article.contentHtml ? (

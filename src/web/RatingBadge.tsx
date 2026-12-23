@@ -1,4 +1,5 @@
 import type { Gesture } from "../shared/feedback.ts";
+import { Age } from "./Age.tsx";
 
 const ratingText: Record<Gesture, string> = {
   swipeRight: "Liked",
@@ -24,11 +25,20 @@ const matchBands = [
 ];
 
 /**
- * The owner's rating of an article and the model's predicted chance of a like.
+ * The owner's rating of an article and the model's predicted chance of a like,
+ * and how old the article is (left out when the source gave no date).
  * Without a score (no trained model yet, or the article has no embedding) it
  * says so, rather than leaving the reader to wonder where the score went.
  */
-export function RatingBadge({ rating, score }: { rating: Gesture | null; score: number | null }) {
+export function RatingBadge({
+  rating,
+  score,
+  publishedAt,
+}: {
+  rating: Gesture | null;
+  score: number | null;
+  publishedAt: string | null;
+}) {
   // Chosen from the rounded number, so the colour always agrees with the text.
   const percent = score === null ? null : Math.round(score * 100);
   return (
@@ -59,6 +69,7 @@ export function RatingBadge({ rating, score }: { rating: Gesture | null; score: 
           No score yet
         </span>
       )}
+      {publishedAt !== null && <Age publishedAt={publishedAt} />}
     </span>
   );
 }

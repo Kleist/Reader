@@ -156,3 +156,18 @@ test("colors scores by how good the match is", async ({ page }) => {
   await expect(badges.first()).toHaveClass(/text-emerald/);
   await expect(badges.last()).toHaveClass(/text-red/);
 });
+
+test("shows how old an article is next to its score", async ({ page }) => {
+  const [article] = syntheticArticles;
+  if (!article?.publishedAt) throw new Error("Need a dated synthetic article");
+  await page.clock.setFixedTime(new Date(Date.parse(article.publishedAt) + 2 * 3_600_000));
+  await openFirstArticle(page);
+  await expect(page.getByRole("article").getByTestId("age")).toHaveText("2 h");
+  await page.getByRole("button", { name: "Queue" }).click();
+  await expect(page.getByRole("listitem").first().getByTestId("age")).toHaveText("2 h");
+
+  // Left open in the background, then brought back three hours later.
+  await page.clock.setFixedTime(new Date(Date.parse(article.publishedAt) + 5 * 3_600_000));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("listitem").first().getByTestId("age")).toHaveText("5 h");
+});
