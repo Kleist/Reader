@@ -171,7 +171,7 @@ test("the picker works without counts", async ({ page }) => {
 test("counts again when the filter changes, and drops old counts if that fails", async ({
   page,
 }) => {
-  let answer: object | null = { counts: [{ sourceId: second.sourceId, count: 3 }] };
+  let answer: object | null = { counts: [{ sourceId: second.sourceId, count: 3 }], total: 3 };
   await page.route("**/api/source-counts?*", (route) =>
     answer ? route.fulfill({ json: answer }) : route.fulfill({ status: 500, json: {} }),
   );
@@ -180,7 +180,7 @@ test("counts again when the filter changes, and drops old counts if that fails",
   await expect(option).toHaveText(`${second.sourceTitle} (3)`);
 
   // Articles have arrived since the page was opened.
-  answer = { counts: [{ sourceId: second.sourceId, count: 8 }] };
+  answer = { counts: [{ sourceId: second.sourceId, count: 8 }], total: 8 };
   await filter(page).selectOption(String(second.sourceId));
   await expect(option).toHaveText(`${second.sourceTitle} (8)`);
 

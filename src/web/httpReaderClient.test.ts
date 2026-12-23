@@ -117,8 +117,8 @@ describe("createHttpReaderClient", () => {
   });
 
   it("reads a list's counts per source", async () => {
-    const counts = [{ sourceId: 3, count: 12 }];
-    const { fetchFn, calls } = fakeFetch(Response.json({ counts }));
+    const counts = { counts: [{ sourceId: 3, count: 12 }], total: 12 };
+    const { fetchFn, calls } = fakeFetch(Response.json(counts));
     expect(await createHttpReaderClient(fetchFn).fetchSourceCounts("reading-list")).toEqual(counts);
     expect(calls[0]?.url).toBe("/api/source-counts?list=reading-list");
   });

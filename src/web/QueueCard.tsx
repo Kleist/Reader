@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import type { Gesture } from "../shared/feedback.ts";
-import type { ArticleCard } from "../shared/reader.ts";
+import type { ArticleCard, ReaderClient } from "../shared/reader.ts";
 import { ArticleView } from "./ArticleView.tsx";
 import {
   cardTransform,
@@ -51,6 +51,8 @@ type Props = {
   /** Shown underneath, so a swipe reveals what comes next. */
   next: ArticleCard | undefined;
   onRate: (gesture: Gesture) => void;
+  /** Loads the text of another article on the card. */
+  fetchArticle?: ReaderClient["fetchArticle"];
   /** Set while a swipe animates off screen, so undo can call it back. */
   flying: RefObject<Flying | null>;
   /** Whether keyboard shortcuts are active (false while another view is shown). */
@@ -100,6 +102,7 @@ export function QueueCard({
   article,
   next,
   onRate,
+  fetchArticle,
   flying,
   active = true,
   labels = DEFAULT_LABELS,
@@ -299,7 +302,7 @@ export function QueueCard({
           </div>
           <div ref={scrollRef} className="h-full touch-pan-y overflow-y-auto overscroll-contain">
             <div className="min-h-full">
-              <ArticleView article={article} />
+              <ArticleView article={article} fetchArticle={fetchArticle} />
             </div>
             {/* Reaching the end is not enough: you pull past it, so it can't happen by accident. */}
             <div className="flex h-1/3 flex-col items-center justify-end gap-3 pb-8 text-sm text-gray-500">

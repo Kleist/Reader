@@ -23,6 +23,15 @@ const feedbackByGesture: Record<Gesture, Feedback> = {
   love: { label: 1, readLater: false, markRead: true },
 };
 
+/**
+ * What a gesture on a story's card means for the articles listed under the one shown.
+ * They get the same label, but only the article shown is saved for later or loved:
+ * the others tell the same story, so they would be repeats in those lists.
+ */
+export function gestureForRestOfStory(gesture: Gesture): Gesture {
+  return feedbackByGesture[gesture].label === 1 ? "scrolledToEnd" : gesture;
+}
+
 export function feedbackFor(gesture: Gesture): Feedback {
   return feedbackByGesture[gesture];
 }

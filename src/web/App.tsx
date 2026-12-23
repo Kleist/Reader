@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { type ArticleList, articleLists } from "../shared/reader.ts";
+import { type ArticleList, articleLists, type SourceCounts } from "../shared/reader.ts";
 import type { Source } from "../shared/sources.ts";
 import { createHttpReaderClient } from "./httpReaderClient.ts";
 import { createHttpSourcesClient } from "./httpSourcesClient.ts";
@@ -48,9 +48,7 @@ export function App() {
   const [sources, setSources] = useState<Source[]>([]);
   // Each view keeps its own filter while the app is open.
   const [filters, setFilters] = useState<Partial<Record<View, number | undefined>>>({});
-  const [counts, setCounts] = useState<
-    Partial<Record<ArticleList, ReadonlyMap<number, number> | undefined>>
-  >({});
+  const [counts, setCounts] = useState<Partial<Record<ArticleList, SourceCounts | undefined>>>({});
   // Goes up when the open list's counts may have changed: a rating or undo has reached the
   // server, or a new filter loads the list anew, with articles that arrived since.
   const [recounts, setRecounts] = useState(0);
@@ -102,10 +100,9 @@ export function App() {
         outbox.current
           .then(() => client.fetchSourceCounts(list))
           .then(
-            (rows) => {
+            (loaded) => {
               if (cancelled) return;
-              const bySource = new Map(rows.map((row) => [row.sourceId, row.count]));
-              setCounts((current) => ({ ...current, [list]: bySource }));
+              setCounts((current) => ({ ...current, [list]: loaded }));
             },
             // The picker works without counts, and old ones would be wrong.
             (cause: unknown) => {

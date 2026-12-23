@@ -53,7 +53,7 @@ export function createHttpReaderClient(fetchFn: FetchFn = (url, init) => fetch(u
       const res = await fetchFn(`/api/source-counts?list=${list}`);
       if (res.status === 401) throw new SignedOutError();
       if (!res.ok) throw new Error(`GET /api/source-counts failed: ${res.status}`);
-      return sourceCountsResponseSchema.parse(await res.json()).counts;
+      return sourceCountsResponseSchema.parse(await res.json());
     },
     async sendFeedback(request) {
       const res = await fetchFn("/api/feedback", {

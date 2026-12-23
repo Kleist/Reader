@@ -57,7 +57,7 @@ describe.runIf(url)("Explore API", () => {
         found: { reason: "liked", viaTitle: "The way here" },
       });
       expect(await loadQueue(tx)).toEqual([]);
-      expect(await loadSourceCounts(tx, "queue")).toEqual([]);
+      expect(await loadSourceCounts(tx, "queue")).toEqual({ counts: [], total: 0 });
       expect(await isFollowed(tx, sourceId)).toBe(false);
     });
   });

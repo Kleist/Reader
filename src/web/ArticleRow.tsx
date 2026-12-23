@@ -53,6 +53,8 @@ type RowProps = {
   onSwipe?: (article: ArticleHeadline, swipe: SwipeGesture) => void;
   buttonRef?: (el: HTMLButtonElement | null) => void;
   swipeLabels?: RowSwipeLabels;
+  /** An extra line under the source, such as what the article has to do with others. */
+  note?: string | null;
   /** Show the owner's rating too, not just the predicted score (for lists of rated articles). */
   showRating?: boolean;
 };
@@ -64,6 +66,7 @@ export function ArticleRow({
   onSwipe,
   buttonRef,
   swipeLabels,
+  note,
   showRating = false,
 }: RowProps) {
   const rating = showRating ? article.rating : null;
@@ -210,6 +213,7 @@ export function ArticleRow({
           {article.found && (
             <span className="mt-1 block text-xs text-gray-400">{foundText(article.found)}</span>
           )}
+          {note && <span className="mt-1 block text-xs text-amber-300">{note}</span>}
           <span className="mt-1.5 block">
             <RatingBadge rating={rating} score={article.score} publishedAt={article.publishedAt} />
           </span>
