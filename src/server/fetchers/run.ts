@@ -7,7 +7,7 @@ import { fetchHackerNews } from "./hackernews.ts";
 import type { Fetch } from "./http.ts";
 import type { HostLookup } from "./publicUrl.ts";
 import { type FetchedArticle, markUpToDate, outdatedArticles, storeArticles } from "./store.ts";
-import { isTeaser, withTeaser } from "./teaser.ts";
+import { isTeaser, withIntro, withTeaser } from "./teaser.ts";
 
 export type Logger = Pick<Console, "info" | "error">;
 type Source = typeof sources.$inferSelect;
@@ -36,9 +36,9 @@ type Outdated = Awaited<ReturnType<typeof outdatedArticles>>;
 type Reading = { articles: FetchedArticle[]; validators: FeedValidators; postponed: string[] };
 
 /**
- * Some feeds, such as DR's, give only a headline, a link and at most a teaser. Reads the
- * linked page of each such article, newest first, so there is something to read and to
- * rank on. The teaser is never lost: it can be the feed author's own remark, and the
+ * Some feeds, such as DR's, give only a headline, a link and at most a teaser, and Lemmy
+ * posts are often about an article elsewhere. Reads the linked page of each such article,
+ * newest first, so there is something to read and to rank on. The teaser is never lost: it can be the feed author's own remark, and the
  * page no more than a cookie wall. Articles in `upToDate` are left as they are.
  */
 export async function withLinkedContent(
@@ -46,22 +46,40 @@ export async function withLinkedContent(
   fetched: FetchedArticle[],
   upToDate: ReadonlySet<string>,
   lookup?: HostLookup,
-): Promise<{ articles: FetchedArticle[]; overLimit: string[] }> {
-  const linked = fetched
-    .filter(({ externalId, contentHtml }) => isTeaser(contentHtml) && !upToDate.has(externalId))
+): Promise<{
+  articles: FetchedArticle[];
+  overLimit: string[];
+  /** Posts whose linked article could not be had. */
+  unreadable: ReadonlySet<string>;
+}> {
+  const pages = fetched
+    .filter(
+      ({ externalId, contentHtml, linked }) =>
+        (linked || isTeaser(contentHtml)) && !upToDate.has(externalId),
+    )
     .toSorted((a, b) => (b.publishedAt?.valueOf() ?? 0) - (a.publishedAt?.valueOf() ?? 0))
-    .flatMap(({ externalId, url }) => (url === null ? [] : [[externalId, url] as const]));
-  const urls = new Map(linked.slice(0, MAX_LINKED_PAGES));
+    .flatMap(({ externalId, url, linked }) => {
+      const page = linked?.url ?? url;
+      return page === null ? [] : [[externalId, page] as const];
+    });
+  const urls = new Map(pages.slice(0, MAX_LINKED_PAGES));
   const contents = await fetchArticleContents(fetchFn, [...urls.values()], lookup);
   return {
-    articles: fetched.map((article) => {
+    articles: fetched.map(({ linked, ...article }) => {
       const url = urls.get(article.externalId);
       const content = url === undefined ? null : contents.get(url);
-      return content
-        ? { ...article, contentHtml: withTeaser(article.contentHtml, content) }
-        : article;
+      if (!content) return article;
+      const contentHtml = linked
+        ? withIntro(linked.intro, content)
+        : withTeaser(article.contentHtml, content);
+      return { ...article, contentHtml };
     }),
-    overLimit: linked.map(([id]) => id).filter((id) => !urls.has(id)),
+    unreadable: new Set(
+      fetched.flatMap(({ externalId, linked }) =>
+        linked && urls.has(externalId) && !contents.get(linked.url) ? [externalId] : [],
+      ),
+    ),
+    overLimit: pages.map(([id]) => id).filter((id) => !urls.has(id)),
   };
 }
 
@@ -88,7 +106,11 @@ async function readFeed(
   const gone = [...outdated.values()].flatMap(({ full, ...article }) =>
     full || listed.has(article.externalId) ? [] : [article],
   );
-  const { articles: read, overLimit } = await withLinkedContent(
+  const {
+    articles: read,
+    overLimit,
+    unreadable,
+  } = await withLinkedContent(
     fetchFn,
     [...feed.articles, ...gone],
     await upToDateIds(db, source, [...listed], outdated),
@@ -96,7 +118,14 @@ async function readFeed(
   );
   const postponed = new Set(overLimit.filter((id) => outdated.has(id)));
   return {
-    articles: read.filter((article) => !postponed.has(article.externalId)),
+    articles: read
+      .filter((article) => !postponed.has(article.externalId))
+      // Without content the stored one is kept, which may have the text of a page now gone.
+      .map((article) =>
+        unreadable.has(article.externalId) && outdated.has(article.externalId)
+          ? { ...article, contentHtml: null }
+          : article,
+      ),
     validators: feed.validators,
     postponed: [...postponed],
   };
