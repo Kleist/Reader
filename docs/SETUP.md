@@ -186,7 +186,10 @@ you want to test (subsequent pushes to that PR redeploy automatically, and
 re-running the **Preview** workflow still works). The PR gets a **View
 deployment** button and a comment with the link, updated on every deploy.
 Anything you do on the preview, swipes included, is wiped by the next preview
-deploy and never reaches production. Only PRs from branches of this repository
+deploy and never reaches production. While the preview switches to another PR,
+from the database reset until the new version is up, it shows a **Deploying new
+preview** page that reloads by itself, and an open tab reloads into it. If the
+deploy fails, that page stays up with a link to the failed run. Only PRs from branches of this repository
 deploy; PRs from forks never get the secrets.
 
 ## Article embeddings (Voyage AI)
