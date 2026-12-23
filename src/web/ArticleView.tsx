@@ -3,6 +3,7 @@ import type { ArticleCard } from "../shared/reader.ts";
 import { cleanThreadTitle } from "../shared/threads.ts";
 import { formatLkmlFragment, isLoreUrl } from "./lkml.ts";
 import { RatingBadge } from "./RatingBadge.tsx";
+import { SourceLabel } from "./SourceLabel.tsx";
 import { sanitizeArticleHtml } from "./sanitize.ts";
 import { isImageUrl, webUrl } from "./url.ts";
 
@@ -70,7 +71,9 @@ export function ArticleView({
     return (
       <div className="mx-auto max-w-2xl px-5 pt-6 pb-10">
         <header>
-          <p className="text-sm font-medium text-sky-400">{article.sourceTitle}</p>
+          <p className="text-sm text-gray-400">
+            <SourceLabel article={article} />
+          </p>
           <h2 className="mt-1 text-2xl leading-tight font-semibold text-gray-50">
             {href ? (
               <a href={href} target="_blank" rel="noopener noreferrer">
@@ -196,7 +199,9 @@ export function ArticleView({
   return (
     <div className="mx-auto max-w-2xl px-5 pt-6 pb-10">
       <header>
-        <p className="text-sm font-medium text-sky-400">{article.sourceTitle}</p>
+        <p className="text-sm text-gray-400">
+          <SourceLabel article={article} />
+        </p>
         <h2 className="mt-1 text-2xl leading-tight font-semibold text-gray-50">
           {href ? (
             <a href={href} target="_blank" rel="noopener noreferrer">
