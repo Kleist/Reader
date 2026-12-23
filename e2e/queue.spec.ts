@@ -135,3 +135,24 @@ test("says when an article has no score yet", async ({ page }) => {
   const row = page.getByRole("listitem").filter({ hasText: unscored.title });
   await expect(row.getByTestId("score")).toHaveText("No score yet");
 });
+
+test("colors scores by how good the match is", async ({ page }) => {
+  // Both sides of each boundary, where the rounded number decides: 79.6% shows as 80%.
+  const scores = [1, 0.796, 0.794, 0.6, 0.59, 0.4, 0.39, 0.2, 0.19, 0];
+  const [article] = syntheticArticles;
+  if (!article) throw new Error("Need a synthetic article");
+  await page.route("**/api/queue", (route) =>
+    route.fulfill({
+      json: { articles: scores.map((score, i) => ({ ...article, id: i + 1, score })) },
+    }),
+  );
+  await page.goto("/");
+  const badges = page.getByRole("listitem").getByTestId("score");
+  await expect(badges).toHaveCount(scores.length);
+  const colors = await badges.evaluateAll((all) => all.map((el) => getComputedStyle(el).color));
+  const pairs = [0, 2, 4, 6, 8].map((i) => colors.slice(i, i + 2));
+  for (const [upper, lower] of pairs) expect(upper).toBe(lower);
+  expect(new Set(colors).size).toBe(5);
+  await expect(badges.first()).toHaveClass(/text-emerald/);
+  await expect(badges.last()).toHaveClass(/text-red/);
+});

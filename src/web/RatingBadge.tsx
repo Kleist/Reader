@@ -14,12 +14,23 @@ const ratingStyle: Record<Gesture, string> = {
   love: "border-pink-700 bg-pink-950 text-pink-300",
 };
 
+/** Border and text colour of a score, from red for an unlikely like to green for a likely one. */
+const matchBands = [
+  { from: 80, style: "border-emerald-700 bg-emerald-950 text-emerald-300" },
+  { from: 60, style: "border-lime-800 text-lime-300" },
+  { from: 40, style: "border-yellow-800 text-yellow-300" },
+  { from: 20, style: "border-orange-800 text-orange-400" },
+  { from: 0, style: "border-red-900 text-red-400" },
+];
+
 /**
  * The owner's rating of an article and the model's predicted chance of a like.
  * Without a score (no trained model yet, or the article has no embedding) it
  * says so, rather than leaving the reader to wonder where the score went.
  */
 export function RatingBadge({ rating, score }: { rating: Gesture | null; score: number | null }) {
+  // Chosen from the rounded number, so the colour always agrees with the text.
+  const percent = score === null ? null : Math.round(score * 100);
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5 align-middle">
       {rating && (
@@ -31,13 +42,13 @@ export function RatingBadge({ rating, score }: { rating: Gesture | null; score: 
           {ratingText[rating]}
         </span>
       )}
-      {score !== null ? (
+      {percent !== null ? (
         <span
           data-testid="score"
           title="How likely you are to like it, as the model predicts"
-          className="rounded-full border border-gray-700 px-2 py-px text-xs text-gray-300"
+          className={`rounded-full border px-2 py-px text-xs font-medium ${matchBands.find(({ from }) => percent >= from)?.style}`}
         >
-          {Math.round(score * 100)}% match
+          {percent}% match
         </span>
       ) : (
         <span
