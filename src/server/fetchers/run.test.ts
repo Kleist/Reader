@@ -459,8 +459,11 @@ describe.runIf(url)("fetchAllSources", () => {
         });
         const source = await addOutdated(tx, trial("trial"), ["known"]);
         const dead = await addOutdated(tx, trial("dead"), ["known"]);
-        const items = ["known", "other"].map(
-          (name) => `<item><guid>${name}</guid><link>${PAGES}/${name}</link></item>`,
+        // More newer posts than pages are read in a run.
+        const names = [...Array.from({ length: 101 }, (_, i) => `other${i}`), "known"];
+        const items = names.map(
+          (name, i) =>
+            `<item><guid>${name}</guid><link>${PAGES}/${name}</link><pubDate>${new Date(Date.UTC(2026, 5, 1, 0, -i)).toUTCString()}</pubDate></item>`,
         );
         const requested: string[] = [];
         const fetchFn: Fetch = async (input) => {
@@ -479,6 +482,8 @@ describe.runIf(url)("fetchAllSources", () => {
 
         expect(requested.filter((url) => url === source.url)).toHaveLength(1);
         expect(requested.filter((url) => url === dead.url)).toHaveLength(1);
+        expect(requested.filter((url) => url.startsWith(PAGES))).toContain(`${PAGES}/known`);
+        expect(requested.filter((url) => url.includes("/other"))).toEqual([]);
         const stored = await contents(tx, source.id);
         expect([...stored.keys()]).toEqual(["known"]);
         expect(stored.get("known")).toContain("The full text");

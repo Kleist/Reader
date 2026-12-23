@@ -184,13 +184,14 @@ fetched behind that guard too, as their sites were not chosen by hand.
 
 A usable feed becomes a source with `followed` false and its three newest posts
 as ordinary articles, so rating, undo, embedding and ranking work as for any
-other. Such a source is not listed among the sources, nor fetched
-again except once to bring its posts up to date when `READER_VERSION` is raised. Liking
-one of its posts sets `followed`, which makes it an ordinary source; undoing
-that like takes it back. The kinds take turns in the list, so what resembles
-past likes does not push the random picks down. Once every post of a site is rated without a like, the
-site makes room for another. `explored_sites` holds one row per site visited, so
-none comes up twice; one without a usable feed is tried again after a week.
+other. Such a source is not listed among the sources and gets no new posts. It
+is only fetched again, in one attempt, to bring its posts up to date when
+`READER_VERSION` is raised. Liking one of its posts sets `followed`, which makes
+it an ordinary source; undoing that like takes it back. The kinds take turns in
+the list, so what resembles past likes does not push the random picks down. Once
+every post of a site is rated without a like, the site makes room for another.
+`explored_sites` holds one row per site visited, so none comes up twice; one
+without a usable feed is tried again after a week.
 
 ## Privacy
 

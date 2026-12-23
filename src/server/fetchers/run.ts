@@ -44,8 +44,9 @@ type Reading = { articles: FetchedArticle[]; validators: FeedValidators; postpon
 /**
  * Some feeds, such as DR's, give only a headline, a link and at most a teaser, and Lemmy
  * posts are often about an article elsewhere. Reads the linked page of each such article,
- * newest first, so there is something to read and to rank on. The teaser is never lost: it can be the feed author's own remark, and the
- * page no more than a cookie wall. Articles in `upToDate` are left as they are.
+ * newest first, so there is something to read and to rank on. The teaser is never lost: it
+ * can be the feed author's own remark, and the page no more than a cookie wall. Articles
+ * in `upToDate` are left as they are.
  */
 export async function withLinkedContent(
   fetchFn: Fetch,
@@ -112,13 +113,17 @@ async function readFeed(
   const gone = [...outdated.values()].flatMap(({ full, ...article }) =>
     full || listed.has(article.externalId) ? [] : [article],
   );
+  // A site on trial gets no new articles, so their pages need not be read either.
+  const wanted = source.followed
+    ? feed.articles
+    : feed.articles.filter((article) => outdated.has(article.externalId));
   const {
     articles: read,
     overLimit,
     unreadable,
   } = await withLinkedContent(
     fetchFn,
-    [...feed.articles, ...gone],
+    [...wanted, ...gone],
     await upToDateIds(db, source, [...listed], outdated),
     lookup,
   );
@@ -176,14 +181,11 @@ export async function fetchSource(
     validators,
     postponed,
   } = await read(db, fetchFn, source, outdated, lookup);
-  const toStore = source.followed
-    ? fetched
-    : fetched.filter((article) => outdated.has(article.externalId));
-  const added = await storeArticles(db, source.id, toStore);
+  const added = await storeArticles(db, source.id, fetched);
   if (outdated.size > 0) await markUpToDate(db, source.id, postponed);
   await db
     .update(sources)
-    // Kept validators would hide the articles left out here once the source is followed.
+    // Kept validators would hide the articles left out once the source is followed.
     .set({ ...(source.followed && validators), lastFetchedAt: new Date() })
     .where(
       source.kind === "feed" && source.url !== null
@@ -222,8 +224,9 @@ export async function fetchAllSources(
       // Drizzle puts the query's parameters, so whole articles, in its message.
       const reason = error instanceof DrizzleQueryError ? error.cause : error;
       log.error(`fetch: source ${source.id} failed:`, reason);
-      // One try is enough for a site on trial, or a dead one would be fetched forever.
-      if (!source.followed) await markUpToDate(db, source.id, []);
+      // One try is enough for a site on trial, or a dead one would be fetched forever. If even
+      // this fails the database is down, and the next run tries again.
+      if (!source.followed) await markUpToDate(db, source.id, []).catch(() => {});
     }
   }
   log.info(`fetch: ${enabled.length} sources, ${added} new articles, ${failed} failed`);
