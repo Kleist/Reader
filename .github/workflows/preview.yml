@@ -37,6 +37,9 @@ jobs:
     env:
       NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID }}
       APP_URL: https://kleist-reader-staging.fly.dev
+      # Named on every flyctl call that is not a deploy: without it flyctl reads
+      # fly.toml, which is production's.
+      STAGING_APP: kleist-reader-staging
     steps:
       - name: Check that previews are configured
         id: configured
@@ -55,23 +58,38 @@ jobs:
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - uses: actions/checkout@v5
+        if: steps.configured.outputs.ok == 'true'
+
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # v1.6
+        if: steps.configured.outputs.ok == 'true'
+
+      # From here until the new version replaces it, the running preview shows a
+      # "Deploying new preview" page (src/server/deploying.ts) instead of serving
+      # the old code on a database that is being reset under it. Setting a secret
+      # restarts the app's machine with it. If this run fails, the page stays up,
+      # linking to this run, until the next preview deploy.
+      - name: Show the deploying page on the running preview
+        if: steps.configured.outputs.ok == 'true'
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          flyctl secrets set --app "$STAGING_APP" \
+            PREVIEW_DEPLOYING="$PR_NUMBER" PREVIEW_DEPLOYING_TITLE="$PR_TITLE" PREVIEW_DEPLOY_RUN_URL="$RUN_URL"
+
       # Every preview starts from production's current data: the staging branch is
       # reset to its parent (production), which drops whatever an earlier PR's
       # migrations or edits left there. Nothing is copied through GitHub, so no
-      # data ends up in logs or artifacts of this public repository. If the deploy
-      # below then fails, the previous preview's code runs on this reset data.
+      # data ends up in logs or artifacts of this public repository.
       - name: Reset the staging database to production
         if: steps.configured.outputs.ok == 'true'
         env:
           # Project-scoped: Neon has no branch-scoped keys, so it can reach production too.
           NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
         run: npx --yes neonctl@9.22.2 branches reset staging --parent --project-id "$NEON_PROJECT_ID" --output json > /dev/null
-
-      - uses: actions/checkout@v5
-        if: steps.configured.outputs.ok == 'true'
-
-      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1 # v1.6
-        if: steps.configured.outputs.ok == 'true'
 
       # The release command runs this PR's migrations against the staging branch.
       - name: Deploy
@@ -84,6 +102,9 @@ jobs:
           # The PR's head commit, as on GitHub (the checkout itself is the test merge with main).
           COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
+          # Staged, so the new version starts without the deploying page; the deploy applies it.
+          flyctl secrets unset --stage --app "$STAGING_APP" \
+            PREVIEW_DEPLOYING PREVIEW_DEPLOYING_TITLE PREVIEW_DEPLOY_RUN_URL
           flyctl deploy --config fly.staging.toml --remote-only --ha=false \
             --build-arg "VITE_PREVIEW_PR_NUMBER=$PR_NUMBER" \
             --build-arg "VITE_PREVIEW_PR_TITLE=$PR_TITLE" \
@@ -92,11 +113,14 @@ jobs:
       - name: Smoke test
         if: steps.configured.outputs.ok == 'true'
         run: |
+          # The deploying page answers the health check too, marked `deploying`.
           for i in $(seq 1 10); do
-            if curl -fsS "$APP_URL/api/health"; then echo; exit 0; fi
+            body=$(curl -fsS "$APP_URL/api/health" || true)
+            echo "$body"
+            if [ -n "$body" ] && ! echo "$body" | grep -q deploying; then exit 0; fi
             sleep 6
           done
-          echo "::error::$APP_URL/api/health did not answer"
+          echo "::error::$APP_URL/api/health did not answer from the new version"
           exit 1
 
       # One comment per PR, edited on every deploy so pushes don't pile up comments.
