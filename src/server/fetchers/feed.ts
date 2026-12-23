@@ -111,6 +111,12 @@ function toArticles(items: FeedItem[]): FetchedArticle[] {
   });
 }
 
+/** Lemmy gives the address of the author's page, https://<server>/u/<name>, for a name. */
+function creatorName(creator: string | undefined): string | undefined {
+  const [, server, name] = /^https?:\/\/([^/]+)\/u\/([^/?#]+)$/.exec(creator?.trim() ?? "") ?? [];
+  return name === undefined ? creator : `${name}@${server}`;
+}
+
 /** The fields Reader needs, from whichever feed format the document is. */
 function readFeed(xml: string): {
   title: string | undefined;
@@ -125,7 +131,7 @@ function readFeed(xml: string): {
           id: item.guid?.value,
           title: item.title,
           url: item.link,
-          author: item.dc?.creators?.[0] ?? personName(item.authors?.[0]),
+          author: creatorName(item.dc?.creators?.[0]) ?? personName(item.authors?.[0]),
           contentHtml: item.content?.encoded ?? item.description,
           published: item.pubDate ?? item.dc?.dates?.[0],
         })),

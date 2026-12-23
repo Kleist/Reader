@@ -11,12 +11,13 @@ import { isUnrated } from "../queue.ts";
 import {
   type Candidate,
   hackerNewsCandidates,
+  lemmyCandidates,
   likedCandidates,
   randomCandidates,
   sameSite,
   siteOf,
 } from "./candidates.ts";
-import { type FoundFeed, findFeed } from "./findFeed.ts";
+import { type FoundFeed, feedAt, findFeed } from "./findFeed.ts";
 
 /** How many sites of each kind have unrated posts in Explore; rating them all makes room for another. */
 export const SITES_PER_REASON = 5;
@@ -88,6 +89,8 @@ function candidatesFor(
     case "random":
       // A few spare, for picks that turn out to be known already.
       return randomCandidates(fetchFn, 2 * VISITS_PER_REASON, lookup);
+    case "lemmy":
+      return lemmyCandidates(fetchFn, 2 * VISITS_PER_REASON, lookup);
     case "liked":
       return likedCandidates(db);
     case "hackernews":
@@ -120,10 +123,13 @@ async function visit(
   db: Executor,
   fetchFn: Fetch,
   log: Logger,
-  { site, url, reason, viaTitle }: Candidate,
+  { site, url, reason, viaTitle, title }: Candidate,
   lookup: HostLookup | undefined,
 ): Promise<boolean> {
-  const feed = await findFeed(fetchFn, url, lookup).catch(() => null);
+  // A Lemmy server's front page has a feed too, but of all its communities.
+  const find = reason === "lemmy" ? feedAt : findFeed;
+  const found = await find(fetchFn, url, lookup).catch(() => null);
+  const feed = found && { ...found, title: title ?? found.title };
   const posts = feed
     ? (
         await withLinkedContent(

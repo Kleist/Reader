@@ -70,8 +70,11 @@ describe.runIf(url)("createScheduledRun", () => {
     await inRollback(db, async (tx) => {
       const { log, errors } = recordingLog();
       await createScheduledRun(tx, notModified, undefined, log)();
-      // The directory of sites answers 304 too, which is as far as it gets without a network.
-      expect(errors.map(([line]) => line)).toEqual(["explore: looking for random sites failed:"]);
+      // The directories answer 304 too, which is as far as it gets without a network.
+      expect(errors.map(([line]) => line)).toEqual([
+        "explore: looking for random sites failed:",
+        "explore: looking for lemmy sites failed:",
+      ]);
     });
   });
 

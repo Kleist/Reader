@@ -19,6 +19,7 @@ const post = (id: number, title: string, found: ArticleCard["found"]): ArticleCa
 
 const posts = [
   post(101, "On moss", { reason: "random", viaTitle: null }),
+  post(105, "Slugs, again", { reason: "lemmy", viaTitle: null }),
   post(102, "Lexers", { reason: "liked", viaTitle: "Writing a parser" }),
   post(103, "Tiny kernels", { reason: "hackernews", viaTitle: "Show HN" }),
 ];
@@ -67,6 +68,9 @@ test("Explore lists posts with their site and how it was found", async ({ page }
   await openExplore(page);
   await expect(page.getByRole("article", { name: "On moss" })).toContainText("Site 101");
   await expect(page.getByRole("article", { name: "On moss" })).toContainText("Picked at random");
+  await expect(page.getByRole("article", { name: "Slugs, again" })).toContainText(
+    "Picked at random from Lemmy",
+  );
   await expect(page.getByRole("article", { name: "Lexers" })).toContainText(
     "Linked from “Writing a parser”, which you liked",
   );
@@ -104,12 +108,12 @@ test("a post in Explore opens, moves on when rated, and can be undone", async ({
   await expect(page.getByText("All about On moss.")).toBeVisible();
   await page.keyboard.press("ArrowRight");
   await expect.poll(() => sent).toEqual([{ articleId: 101, gesture: "swipeRight" }]);
-  await expect(page.getByText("All about Lexers.")).toBeVisible();
+  await expect(page.getByText("All about Slugs, again.")).toBeVisible();
   await page.keyboard.press("u");
   await expect(page.getByText("All about On moss.")).toBeVisible();
   await expect.poll(() => undone).toEqual([{ articleId: 101 }]);
   await page.getByRole("button", { name: "Explore" }).click();
-  await expect(page.getByRole("article")).toHaveCount(3);
+  await expect(page.getByRole("article")).toHaveCount(4);
 });
 
 test("Explore says so when there is nothing new", async ({ page }) => {

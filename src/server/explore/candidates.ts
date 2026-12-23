@@ -1,4 +1,5 @@
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { Executor } from "../../db/client.ts";
 import { articles, feedbackEvents, sources } from "../../db/schema.ts";
 import type { ExploreReason } from "../../shared/explore.ts";
@@ -13,13 +14,19 @@ export type Candidate = {
   url: string;
   reason: ExploreReason;
   viaTitle: string | null;
+  /** Overrides the feed's own title. */
+  title?: string;
 };
 
 /** How many of the latest likes, and of the latest Hacker News stories, are looked at. */
 const LIKED_LIMIT = 200;
 const STORY_LIMIT = 2000;
-/** Matches the scheme and host of a link in HTML, for Postgres. */
-const LINK_ORIGIN = `\\shref\\s*=\\s*["'](https?://[^/"'?#<>\\s]+)`;
+/**
+ * Matches the scheme and host of a link in HTML, for Postgres. Not of a link to a
+ * user or community on Lemmy: every post there names who sent it, which says
+ * nothing about the server they happen to use.
+ */
+const LINK_ORIGIN = `\\shref\\s*=\\s*["'](https?://[^/"'?#<>\\s]+)(?=[/"'?#])(?!/[uc]/[^/"']+["'])`;
 
 /**
  * Kagi Small Web: some 47,000 feeds of personal sites, one URL per line, kept
@@ -28,6 +35,32 @@ const LINK_ORIGIN = `\\shref\\s*=\\s*["'](https?://[^/"'?#<>\\s]+)`;
  */
 export const SMALL_WEB_URL =
   "https://raw.githubusercontent.com/kagisearch/smallweb/main/smallweb.txt";
+
+/**
+ * The communities known to the largest Lemmy server, its own and those of other
+ * servers, by people active in the last month. Lemmy caps a page at 50.
+ */
+const LEMMY_LIST_URL =
+  "https://lemmy.world/api/v3/community/list?type_=All&sort=TopMonth&show_nsfw=false&limit=50";
+/**
+ * Picks are made among the first 500, beyond which many communities are quiet.
+ * Lemmy 1.0 ignores `page` here, so once lemmy.world runs it the picks come from the first 50.
+ */
+const LEMMY_PAGES = 10;
+
+const lemmyCommunities = z.object({
+  communities: z.array(
+    z.object({
+      community: z.object({
+        name: z.string(),
+        title: z.string(),
+        nsfw: z.boolean(),
+        /** The community's page on its own server. */
+        actor_id: z.url(),
+      }),
+    }),
+  ),
+});
 
 /** Shared by countless authors, so the site as a whole says nothing about taste. */
 const PLATFORMS = [
@@ -172,4 +205,36 @@ export async function randomCandidates(
     .flatMap((line) => httpUrl(line) ?? [])
     .map((url): Candidate => ({ site: siteOf(url), url, reason: "random", viaTitle: null }))
     .filter(({ site }) => !isPlatform(site));
+}
+
+/** Busy Lemmy communities, picked blindly. */
+export async function lemmyCandidates(
+  fetchFn: Fetch,
+  count: number,
+  lookup?: HostLookup,
+): Promise<Candidate[]> {
+  const page = 1 + Math.floor(Math.random() * LEMMY_PAGES);
+  const list = await getPublicText(fetchFn, `${LEMMY_LIST_URL}&page=${page}`, lookup);
+  if (!list) throw new Error("the list of Lemmy communities could not be read");
+  const { communities } = lemmyCommunities.parse(JSON.parse(list.text));
+  return communities
+    .flatMap(({ community: { name, title, nsfw, actor_id } }): Candidate[] => {
+      const { protocol, host, origin, pathname } = new URL(actor_id);
+      // Other software in the same network has other addresses, and no feed where Lemmy has it.
+      if (nsfw || protocol !== "https:" || pathname !== `/c/${name}`) return [];
+      return [
+        {
+          site: `${host}${pathname}`,
+          // Without `sort`: its values differ between Lemmy versions, and the default suits.
+          url: `${origin}/feeds/c/${name}.xml`,
+          reason: "lemmy",
+          viaTitle: null,
+          title: `${title} (${host})`,
+        },
+      ];
+    })
+    .map((candidate) => ({ candidate, order: Math.random() }))
+    .sort((a, b) => a.order - b.order)
+    .slice(0, count)
+    .map(({ candidate }) => candidate);
 }
