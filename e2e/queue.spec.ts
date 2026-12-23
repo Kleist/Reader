@@ -135,3 +135,39 @@ test("says when an article has no score yet", async ({ page }) => {
   const row = page.getByRole("listitem").filter({ hasText: unscored.title });
   await expect(row.getByTestId("score")).toHaveText("No score yet");
 });
+
+test("colors scores by how good the match is", async ({ page }) => {
+  // Both sides of each boundary, where the rounded number decides: 79.6% shows as 80%.
+  const scores = [1, 0.796, 0.794, 0.6, 0.59, 0.4, 0.39, 0.2, 0.19, 0];
+  const [article] = syntheticArticles;
+  if (!article) throw new Error("Need a synthetic article");
+  await page.route("**/api/queue", (route) =>
+    route.fulfill({
+      json: { articles: scores.map((score, i) => ({ ...article, id: i + 1, score })) },
+    }),
+  );
+  await page.goto("/");
+  const badges = page.getByRole("listitem").getByTestId("score");
+  await expect(badges).toHaveCount(scores.length);
+  const colors = await badges.evaluateAll((all) => all.map((el) => getComputedStyle(el).color));
+  const pairs = [0, 2, 4, 6, 8].map((i) => colors.slice(i, i + 2));
+  for (const [upper, lower] of pairs) expect(upper).toBe(lower);
+  expect(new Set(colors).size).toBe(5);
+  await expect(badges.first()).toHaveClass(/text-emerald/);
+  await expect(badges.last()).toHaveClass(/text-red/);
+});
+
+test("shows how old an article is next to its score", async ({ page }) => {
+  const [article] = syntheticArticles;
+  if (!article?.publishedAt) throw new Error("Need a dated synthetic article");
+  await page.clock.setFixedTime(new Date(Date.parse(article.publishedAt) + 2 * 3_600_000));
+  await openFirstArticle(page);
+  await expect(page.getByRole("article").getByTestId("age")).toHaveText("2 h");
+  await page.getByRole("button", { name: "Queue" }).click();
+  await expect(page.getByRole("listitem").first().getByTestId("age")).toHaveText("2 h");
+
+  // Left open in the background, then brought back three hours later.
+  await page.clock.setFixedTime(new Date(Date.parse(article.publishedAt) + 5 * 3_600_000));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("listitem").first().getByTestId("age")).toHaveText("5 h");
+});

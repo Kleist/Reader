@@ -211,7 +211,7 @@ export function ArticleRow({
             <span className="mt-1 block text-xs text-gray-400">{foundText(article.found)}</span>
           )}
           <span className="mt-1.5 block">
-            <RatingBadge rating={rating} score={article.score} />
+            <RatingBadge rating={rating} score={article.score} publishedAt={article.publishedAt} />
           </span>
         </button>
       </article>
