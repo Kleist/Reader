@@ -11,6 +11,7 @@ import { feedbackFor, type Gesture } from "../shared/feedback.ts";
 import {
   type ArticleCard,
   type ArticleHeadline,
+  feedbackForCard,
   type ReaderClient,
   SignedOutError,
   unreadArticleIds,
@@ -21,6 +22,7 @@ import { VersionLink } from "./PreviewBanner.tsx";
 import { type Flying, QueueCard } from "./QueueCard.tsx";
 import { ShortcutHelp } from "./ShortcutHelp.tsx";
 import { isForOtherUse, shortcutFor } from "./shortcuts.ts";
+import { storyNote } from "./story.ts";
 
 type Props = {
   client: ReaderClient;
@@ -157,7 +159,8 @@ export function ReadingView({
               (a) =>
                 !shownIds.has(a.id) &&
                 !unreadArticleIds(a).some((id) => shownIds.has(id)) &&
-                !unreadArticleIds(a).every((id) => rated.current.has(id)),
+                // The rest of its card, if any, comes with a later answer, led by another article.
+                !rated.current.has(a.id),
             );
             return [...(q ?? []), ...fresh];
           });
@@ -230,8 +233,8 @@ export function ReadingView({
       const rating: Rating = { article, ids };
       history.current.push(rating);
       send(async () => {
-        for (const articleId of ids) {
-          await client.sendFeedback({ articleId, gesture });
+        for (const feedback of feedbackForCard(article, gesture)) {
+          if (ids.includes(feedback.articleId)) await client.sendFeedback(feedback);
         }
       }).catch((cause: unknown) => {
         // Already undone (and maybe rated again since): this rating no longer matters.
@@ -270,7 +273,13 @@ export function ReadingView({
     if (!rating) return;
     const { article, ids } = rating;
     for (const id of ids) rated.current.delete(id);
-    setQueue((q) => [article, ...(q ?? []).filter((a) => a.id !== article.id)]);
+    // A later article of the same story takes this one as seen, so it comes back afterwards.
+    setQueue((q) => [
+      article,
+      ...(q ?? []).filter(
+        (a) => a.id !== article.id && !a.story?.some((other) => ids.includes(other.id)),
+      ),
+    ]);
     // With an article open, show the one brought back; in the list it is back on top.
     if (selectedIdRef.current !== null) {
       selectedIdRef.current = article.id;
@@ -419,6 +428,7 @@ export function ReadingView({
         <QueueCard
           key={current.id}
           article={current}
+          fetchArticle={client.fetchArticle}
           next={queue?.[selectedIndex + 1]}
           onRate={(gesture) => rate(current, gesture)}
           flying={flying}
@@ -451,6 +461,7 @@ export function ReadingView({
                       key={article.id}
                       article={article}
                       swipeLabels={QUEUE_ROW_LABELS}
+                      note={storyNote(article.story)}
                       onOpen={openRow}
                       onSwipe={swipeRow}
                       buttonRef={(el) => {

@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { ArticleCard } from "../shared/reader.ts";
+import type { ArticleCard, ReaderClient, StoryArticle } from "../shared/reader.ts";
 import { cleanThreadTitle } from "../shared/threads.ts";
 import { formatLkmlFragment, isLoreUrl } from "./lkml.ts";
 import { RatingBadge } from "./RatingBadge.tsx";
 import { SourceLabel } from "./SourceLabel.tsx";
 import { sanitizeArticleHtml } from "./sanitize.ts";
+import { seenBefore } from "./story.ts";
 import { isImageUrl, webUrl } from "./url.ts";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -45,12 +46,86 @@ function ArticleBody({
   return <div ref={contentRef} data-testid="article-content" className={className} />;
 }
 
+type FetchArticle = ReaderClient["fetchArticle"];
+
+/** Another article about the same story, folded up. Its text is loaded when it is unfolded. */
+function OtherArticle({
+  other,
+  fetchArticle,
+}: {
+  other: StoryArticle;
+  fetchArticle: FetchArticle;
+}) {
+  const [loaded, setLoaded] = useState<Pick<ArticleCard, "contentHtml"> | "loading" | "failed">();
+  const date = other.publishedAt ? formatDate(other.publishedAt) : null;
+  const href = webUrl(other.url);
+
+  function load() {
+    if (loaded && loaded !== "failed") return;
+    setLoaded("loading");
+    fetchArticle(other.id).then(setLoaded, (cause: unknown) => {
+      console.error(cause);
+      setLoaded("failed");
+    });
+  }
+
+  return (
+    <details
+      data-testid="story-article"
+      className="border-t border-gray-800 first-of-type:border-t-0"
+      onToggle={(e) => e.currentTarget.open && load()}
+    >
+      <summary className="cursor-pointer px-4 py-2.5 text-sm text-gray-200 hover:text-white">
+        {other.title}
+        <span className="mt-0.5 block text-xs text-gray-400">
+          <SourceLabel article={other} />
+          {date && (
+            <>
+              {" · "}
+              <time dateTime={other.publishedAt ?? undefined}>{date}</time>
+            </>
+          )}
+          {other.rating && " · Already rated"}
+        </span>
+      </summary>
+      <div className="px-4 pb-4">
+        {href && (
+          <p className="text-xs">
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-sky-400 underline"
+            >
+              Original
+            </a>
+          </p>
+        )}
+        {typeof loaded === "object" ? (
+          <ArticleBody
+            contentHtml={loaded.contentHtml}
+            isLore={false}
+            className={`${bodyClass} mt-2`}
+          />
+        ) : (
+          <p className="mt-2 text-sm text-gray-400">
+            {loaded === "failed" ? "Could not load that article." : "Loading…"}
+          </p>
+        )}
+      </div>
+    </details>
+  );
+}
+
 /** One article's header and sanitized text (or a grouped mailing-list thread), styled for reading. */
 export function ArticleView({
   article,
+  fetchArticle,
   showRating = false,
 }: {
   article: ArticleCard;
+  /** Loads the text of the other articles about the same story; without it they are not shown. */
+  fetchArticle?: FetchArticle | undefined;
   /** Show the owner's rating too, not just the predicted score (for rated articles). */
   showRating?: boolean;
 }) {
@@ -59,6 +134,7 @@ export function ArticleView({
   const date = article.publishedAt ? formatDate(article.publishedAt) : null;
   const href = webUrl(article.url);
   const messages = article.messages;
+  const seen = seenBefore(article.story ?? []);
   const isThread = messages !== undefined && messages.length >= 2;
   const isLore = isLoreUrl(article.url) || Boolean(messages?.some((m) => isLoreUrl(m.url)));
   const imageHref =
@@ -220,6 +296,19 @@ export function ArticleView({
           <RatingBadge rating={rating} score={article.score} publishedAt={article.publishedAt} />
         </p>
       </header>
+      {article.story && fetchArticle && (
+        <section
+          aria-label="Same story"
+          className="mt-5 rounded-lg border border-gray-800 bg-gray-950/50"
+        >
+          <h3 className="px-4 pt-3 pb-1 text-sm font-medium text-amber-300">
+            {seen ? `More on a story you ${seen}` : "Also about this story"}
+          </h3>
+          {article.story.map((other) => (
+            <OtherArticle key={other.id} other={other} fetchArticle={fetchArticle} />
+          ))}
+        </section>
+      )}
       {article.contentHtml ? (
         <ArticleBody contentHtml={article.contentHtml} isLore={isLore} />
       ) : imageHref ? (

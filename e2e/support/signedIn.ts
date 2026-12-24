@@ -66,7 +66,7 @@ export const test = base.extend({
     );
     await page.route("**/api/source-counts?*", async (route) => {
       const { list } = sourceCountsQuerySchema.parse(queryOf(route));
-      await route.fulfill({ json: { counts: await client.fetchSourceCounts(list) } });
+      await route.fulfill({ json: await client.fetchSourceCounts(list) });
     });
     await page.route("**/api/feedback", async (route) => {
       await client.sendFeedback(route.request().postDataJSON());

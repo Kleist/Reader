@@ -13,7 +13,8 @@ Every list but Explore can be narrowed to one source. The server filters (`?sour
 because the queue and history responses are capped. Each view keeps its own
 filter until the app is reloaded. The picker shows how many articles each
 source has in that list, in full (`GET /api/source-counts?list=<list>`); in the
-queue, a mailing-list thread counts once.
+queue, a mailing-list thread counts once, and so does a story: once for each
+source in it, but only once in the total.
 
 | Gesture           | Meaning                            |
 | ----------------- | ---------------------------------- |
@@ -156,6 +157,36 @@ rest. The key is the `VOYAGE_API_KEY` Fly secret; without it nothing is
 embedded. Article text is sent to Voyage, so it sees what the owner
 subscribes to and what Explore found, not what they swipe; the account opts out of training on it
 (SETUP.md).
+
+## Stories
+
+Several sources often report the same news. After embedding, each scheduled run
+puts the new articles in stories (`src/server/stories.ts`, `articles.story_id`):
+
+1. Two articles from different sources that link to the same page, whatever the
+   tracking parameters, are one story. This needs no embeddings.
+2. Otherwise an article joins the story whose articles from at most three days
+   before or after it are most like it, if they are alike enough on average:
+   a cosine similarity of 0.72 for articles on different sites and 0.84 on the
+   same site, whose articles resemble each other anyway. Averaging keeps a chain
+   of loosely related articles from becoming one story, while a story that keeps
+   developing can last longer than three days.
+
+The two numbers come from comparing a day of DR and BBC news embedded with
+`voyage-4-lite`; another embedding model needs others. Two sites in the same
+language were not measured: 0.72 could prove too low for them.
+
+In the queue a story is one card: its best-ranked unrated article, with the
+others folded up under its heading: all unrated ones, and the latest few rated
+ones. Their text is loaded when unfolded. A gesture rates every unrated article on the
+card alike, but only the one shown is saved for later or loved
+(`gestureForRestOfStory`). An article that comes later gets a card that says it
+is more on a story already read, saved or skipped, with the earlier ones on it.
+Whether it brings anything new is for the owner to judge.
+
+A story is set once and not revised, so changing the threshold only affects
+new articles. Mailing lists are left out, as their threads have cards of their
+own, and so is Explore.
 
 ## Explore
 

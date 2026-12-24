@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { Hono } from "hono";
 import { afterAll, describe, expect, it } from "vitest";
-import { createDb, type Executor } from "../db/client.ts";
+import { createDb, type Executor, type Tx } from "../db/client.ts";
 import { inRollback } from "../db/rollback.ts";
 import {
   articleEmbeddings,
@@ -563,8 +563,92 @@ describe.runIf(url)("reading queue", () => {
 
       const cards = await loadQueue(tx, { sourceId: source });
       expect(cards).toHaveLength(3);
-      const counts = await loadSourceCounts(tx, "queue");
+      const { counts } = await loadSourceCounts(tx, "queue");
       expect(counts.find((row) => row.sourceId === source)?.count).toBe(cards.length);
+    });
+  });
+
+  describe("stories", () => {
+    /** Two articles about one story, from two sources, and an unrelated older one. */
+    async function addStory(tx: Tx) {
+      const [a, b] = [await addSource(tx, "story-a"), await addSource(tx, "story-b")];
+      const first = await addArticle(tx, a, "first", new Date("2099-03-01T00:00:00Z"));
+      const second = await addArticle(tx, b, "second", new Date("2099-03-02T00:00:00Z"));
+      const alone = await addArticle(tx, a, "alone", new Date("2099-01-01T00:00:00Z"));
+      await tx
+        .update(articles)
+        .set({ storyId: first })
+        .where(inArray(articles.id, [first, second]));
+      return { a, b, first, second, alone };
+    }
+
+    it("shows a story as one card, led by its best unrated article", async () => {
+      await inRollback(db, async (tx) => {
+        const { a, first, second, alone } = await addStory(tx);
+        const queue = await loadQueue(tx, { limit: 2 });
+        expect(queue.map((card) => card.id)).toEqual([second, alone]);
+        expect(queue[0]?.story).toMatchObject([
+          { id: first, sourceTitle: "story-a", rating: null },
+        ]);
+        expect(queue[1]?.story).toBeUndefined();
+        expect(queueResponseSchema.safeParse({ articles: queue }).success).toBe(true);
+
+        // Narrowed to one source, that source's article leads.
+        const filtered = await loadQueue(tx, { sourceId: a });
+        expect(filtered.map((card) => card.id)).toEqual([first, alone]);
+        expect(filtered[0]?.story).toMatchObject([{ id: second }]);
+      });
+    });
+
+    it("shows a later article with the rated ones of its story", async () => {
+      await inRollback(db, async (tx) => {
+        const { first, second } = await addStory(tx);
+        await recordFeedback(tx, { articleId: first, gesture: "scrolledToEnd" });
+        const [card] = await loadQueue(tx, { limit: 1 });
+        expect(card?.id).toBe(second);
+        expect(card?.story).toMatchObject([{ id: first, rating: "scrolledToEnd" }]);
+      });
+    });
+
+    it("lists all unrated articles of a story, but only the latest few rated ones", async () => {
+      await inRollback(db, async (tx) => {
+        const { a, first } = await addStory(tx);
+        const later = [];
+        for (let day = 1; day <= 8; day++) {
+          const id = await addArticle(tx, a, `later-${day}`, new Date(`2099-04-0${day}`));
+          await tx.update(articles).set({ storyId: first }).where(eq(articles.id, id));
+          if (day < 8) await recordFeedback(tx, { articleId: id, gesture: "scrolledToEnd" });
+          later.push(id);
+        }
+        const [card] = await loadQueue(tx, { limit: 1 });
+        expect(card?.id).toBe(later[7]);
+        expect(card?.story?.filter((other) => other.rating)).toHaveLength(5);
+        expect(card?.story?.filter((other) => !other.rating)).toHaveLength(2);
+      });
+    });
+
+    it("leaves out unrated articles from disabled sources, but keeps rated ones", async () => {
+      await inRollback(db, async (tx) => {
+        const { a, first, second } = await addStory(tx);
+        await tx.update(sources).set({ enabled: false }).where(eq(sources.id, a));
+        expect((await loadQueue(tx, { limit: 1 }))[0]?.story).toBeUndefined();
+        await recordFeedback(tx, { articleId: first, gesture: "love" });
+        const [card] = await loadQueue(tx, { limit: 1 });
+        expect(card).toMatchObject({ id: second, story: [{ id: first, rating: "love" }] });
+      });
+    });
+
+    it("counts a story once per source", async () => {
+      await inRollback(db, async (tx) => {
+        const { a, b, first } = await addStory(tx);
+        const third = await addArticle(tx, b, "third", new Date("2099-03-03T00:00:00Z"));
+        await tx.update(articles).set({ storyId: first }).where(eq(articles.id, third));
+        const { counts, total } = await loadSourceCounts(tx, "queue");
+        const countOf = (id: number) => counts.find((row) => row.sourceId === id)?.count;
+        expect([countOf(a), countOf(b)]).toEqual([2, 1]);
+        // The story is one card for both sources, next to the unrelated article.
+        expect(total).toBe(2);
+      });
     });
   });
 
@@ -765,7 +849,7 @@ describe.runIf(url)("reading queue", () => {
 
       expect(queue).toHaveLength(6);
       expect(queue[0]?.messages).toHaveLength(151);
-      const counts = await loadSourceCounts(tx, "queue");
+      const { counts } = await loadSourceCounts(tx, "queue");
       expect(counts.find((row) => row.sourceId === source)?.count).toBe(6);
     });
   });

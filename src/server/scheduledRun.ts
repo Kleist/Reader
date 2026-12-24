@@ -5,14 +5,16 @@ import { findSites } from "./explore/findSites.ts";
 import type { Fetch } from "./fetchers/http.ts";
 import { fetchAllSources, type Logger } from "./fetchers/run.ts";
 import { retrainIfStale } from "./ranking/train.ts";
+import { groupStories } from "./stories.ts";
 
 export type Embedding = { embed: Embed; model: string };
 
 /**
- * One scheduled run: fetch every source, embed what is new, retrain the
- * preference model if there are new swipes, so the next queue load is ranked
+ * One scheduled run: fetch every source, embed what is new, group it into
+ * stories, retrain the preference model if there are new swipes, so the next queue load is ranked
  * with all of them, then look for new sites to show in Explore and embed their
- * posts. Without `embedding` (no API key) nothing is embedded or trained. A
+ * posts. Without `embedding` (no API key) nothing is embedded or trained,
+ * and only identical links share a story. A
  * failed step is logged as such and does not undo the steps before it.
  */
 export function createScheduledRun(
@@ -32,8 +34,13 @@ export function createScheduledRun(
   };
   return async () => {
     await fetchAllSources(db, fetchFn, log);
+    if (embedding) await embedPending(embedding);
+    try {
+      await groupStories(db, log);
+    } catch (error) {
+      log.error("stories: run failed:", error);
+    }
     if (embedding) {
-      await embedPending(embedding);
       try {
         await retrainIfStale(db, embedding.model, log);
       } catch (error) {

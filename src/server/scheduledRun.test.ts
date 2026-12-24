@@ -57,6 +57,16 @@ describe.runIf(url)("createScheduledRun", () => {
     });
   });
 
+  it("groups new articles into stories once they are embedded", async () => {
+    await inRollback(db, async (tx) => {
+      const id = await addArticle(tx);
+      const { log } = recordingLog();
+      await createScheduledRun(tx, notModified, { embed, model: "fake" }, log)();
+      const [article] = await tx.select().from(articles).where(eq(articles.id, id));
+      expect(article?.storyId).toBe(id);
+    });
+  });
+
   it("only fetches without an embedding key", async () => {
     await inRollback(db, async (tx) => {
       const id = await addArticle(tx);

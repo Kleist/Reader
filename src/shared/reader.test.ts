@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type ArticleCard, createMemoryReaderClient } from "./reader.ts";
+import { type ArticleCard, createMemoryReaderClient, feedbackForCard } from "./reader.ts";
 
 function article(id: number, sourceId = 1): ArticleCard {
   return {
@@ -15,6 +15,30 @@ function article(id: number, sourceId = 1): ArticleCard {
     contentHtml: "<p>Text</p>",
   };
 }
+
+describe("feedbackForCard", () => {
+  const { sourceId: _, score: __, contentHtml: ___, ...other } = article(2);
+  const card: ArticleCard = {
+    ...article(1),
+    story: [other, { ...other, id: 3, rating: "swipeLeft" }],
+  };
+
+  it("saves or loves only the article shown, and likes the rest of its story", () => {
+    for (const gesture of ["swipeRight", "love"] as const) {
+      expect(feedbackForCard(card, gesture)).toEqual([
+        { articleId: 1, gesture },
+        { articleId: 2, gesture: "scrolledToEnd" },
+      ]);
+    }
+  });
+
+  it("dislikes the whole story", () => {
+    expect(feedbackForCard(card, "swipeLeft")).toEqual([
+      { articleId: 1, gesture: "swipeLeft" },
+      { articleId: 2, gesture: "swipeLeft" },
+    ]);
+  });
+});
 
 describe("createMemoryReaderClient", () => {
   it("returns the articles in their given order", async () => {

@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   bigserial,
   boolean,
@@ -74,6 +75,13 @@ export const articles = pgTable(
     readerVersion: integer().notNull().default(0),
     /** When the stored text last changed. An embedding made before that is out of date. */
     contentChangedAt: timestamp({ withTimezone: true }),
+    /**
+     * The news story it is about, named by the id of the first article put in it (its own id
+     * for a story with one article). Null until grouped, and always for mailing lists.
+     */
+    storyId: bigint({ mode: "number" }).references((): AnyPgColumn => articles.id, {
+      onDelete: "set null",
+    }),
   },
   (t) => [
     uniqueIndex("articles_source_external_id").on(t.sourceId, t.externalId),
@@ -81,6 +89,7 @@ export const articles = pgTable(
     index("articles_source_in_reply_to")
       .on(t.sourceId, t.inReplyTo)
       .where(sql`${t.inReplyTo} is not null`),
+    index("articles_story").on(t.storyId),
   ],
 );
 

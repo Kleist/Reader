@@ -1,4 +1,17 @@
-import { and, count, desc, eq, inArray, isNotNull, isNull, ne, not, or, sql } from "drizzle-orm";
+import {
+  and,
+  count,
+  countDistinct,
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  ne,
+  not,
+  or,
+  sql,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { Hono } from "hono";
 import type { Executor } from "../db/client.ts";
@@ -13,7 +26,8 @@ import {
   HISTORY_LIMIT,
   type ListFilter,
   listQuerySchema,
-  type SourceCount,
+  type SourceCounts,
+  type StoryArticle,
   sourceCountsQuerySchema,
   type UndoRequest,
   undoRequestSchema,
@@ -234,6 +248,57 @@ async function loadThreadMembers(
   return [...byId.values()];
 }
 
+/** The most rated articles listed on a story's card: a long-running story can have hundreds. */
+const MAX_RATED_IN_STORY = 5;
+
+/**
+ * The articles of some stories, newest first: every unrated one the queue would show, since
+ * they are rated with the card, and the latest few rated ones.
+ */
+async function loadStories(
+  db: Executor,
+  storyIds: readonly number[],
+): Promise<Map<number, StoryArticle[]>> {
+  const stories = new Map<number, StoryArticle[]>();
+  if (storyIds.length === 0) return stories;
+  const rows = await db
+    .select({
+      storyId: articles.storyId,
+      id: articles.id,
+      title: articles.title,
+      sourceTitle: sources.title,
+      author: articles.author,
+      url: articles.url,
+      publishedAt: articles.publishedAt,
+      latestGesture,
+    })
+    .from(articles)
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .where(
+      and(
+        inArray(articles.storyId, [...storyIds]),
+        or(not(isUnrated), and(eq(sources.enabled, true), eq(sources.followed, true))),
+      ),
+    )
+    .orderBy(
+      desc(sql`coalesce(${articles.publishedAt}, ${articles.fetchedAt})`),
+      desc(articles.id),
+    );
+  for (const { storyId, latestGesture: gesture, publishedAt, ...row } of rows) {
+    if (storyId === null) continue;
+    const article = {
+      ...row,
+      publishedAt: publishedAt?.toISOString() ?? null,
+      rating: toRating(gesture),
+    };
+    const story = stories.get(storyId) ?? [];
+    const rated = story.filter(({ rating }) => rating !== null).length;
+    if (article.rating !== null && rated >= MAX_RATED_IN_STORY) continue;
+    stories.set(storyId, [...story, article]);
+  }
+  return stories;
+}
+
 /** SQL condition for the articles a list is filtered to; undefined (no condition) for all. */
 function matchesFilter({ sourceId }: ListFilter) {
   return sourceId === undefined ? undefined : eq(articles.sourceId, sourceId);
@@ -247,6 +312,7 @@ function matchesFilter({ sourceId }: ListFilter) {
  * model than the one it was trained on), the score is 0, which leaves newest
  * first. With `followed` false, from the sites on trial in Explore instead.
  * A mailing-list thread or patch series is one card, including previously read messages so they can be uncollapsed.
+ * So is a news story: its best unrated article, with the others about it, rated or not.
  */
 export async function loadQueue(
   db: Executor,
@@ -267,6 +333,7 @@ export async function loadQueue(
         inReplyTo: articles.inReplyTo,
         fetchedAt: articles.fetchedAt,
         contentHtml: articles.contentHtml,
+        storyId: articles.storyId,
       })
       .from(articles)
       .innerJoin(sources, eq(sources.id, articles.sourceId))
@@ -286,17 +353,42 @@ export async function loadQueue(
       )
       .limit(candidateLimit);
 
-  // One long thread can fill all the candidates, so take more until there are enough cards.
+  // One long thread or story can fill all the candidates, so take more until there are enough cards.
   for (let candidateLimit = Math.max(limit * 4, 100); ; candidateLimit *= 2) {
     const rows = await selectCandidates(candidateLimit);
-    const candidates: ThreadCandidate[] = rows.map(({ latestGesture: gesture, logit, ...row }) => ({
-      ...row,
-      rating: toRating(gesture),
-      score: logit === null ? null : sigmoid(Number(logit)),
-      read: false,
-    }));
+    // An article of a story leads its card if none ranks higher. Explore has no stories; an article
+    // there can still have one, from when its site was followed.
+    const storyOfLead = new Map<number, number>();
+    const ledStories = new Set<number>();
+    const leads = rows.filter(({ id, storyId }) => {
+      if (!followed || storyId === null) return true;
+      if (ledStories.has(storyId)) return false;
+      ledStories.add(storyId);
+      storyOfLead.set(id, storyId);
+      return true;
+    });
+    const candidates: ThreadCandidate[] = leads.map(
+      ({ latestGesture: gesture, logit, storyId: _, ...row }) => ({
+        ...row,
+        rating: toRating(gesture),
+        score: logit === null ? null : sigmoid(Number(logit)),
+        read: false,
+      }),
+    );
     const cards = groupThreadCards(candidates, await loadThreadMembers(db, candidates), limit);
-    if (cards.length >= limit || rows.length < candidateLimit) return cards;
+    if (cards.length < limit && rows.length === candidateLimit) continue;
+    const stories = await loadStories(
+      db,
+      cards.flatMap((card) => storyOfLead.get(card.id) ?? []),
+    );
+    return cards.map((card) => {
+      // A mailing-list thread has a card of its own kind.
+      if (card.messages) return card;
+      const story = stories
+        .get(storyOfLead.get(card.id) ?? 0)
+        ?.filter((article) => article.id !== card.id);
+      return story?.length ? { ...card, story } : card;
+    });
   }
 }
 
@@ -379,21 +471,31 @@ export async function loadHistory(
 
 /**
  * How many cards each source has in the whole queue. Mailing-list threads
- * count once, grouped by the same rule as the cards (groupKeyFor).
+ * count once, grouped by the same rule as the cards (groupKeyFor), and so do
+ * stories, though a story counts for each source that has an article in it.
  */
-async function countQueueCards(db: Executor): Promise<SourceCount[]> {
+async function countQueueCards(db: Executor): Promise<SourceCounts> {
   const reply = alias(articles, "reply");
   const hasReplies = sql`exists (
     select 1 from ${articles} as ${sql.identifier("reply")}
     where ${reply.sourceId} = ${articles.sourceId} and ${reply.inReplyTo} = ${articles.externalId}
   )`;
   const inQueue = and(eq(sources.enabled, true), eq(sources.followed, true));
+  const cards = countDistinct(sql`coalesce(${articles.storyId}, ${articles.id})`);
+  const isSingle = and(inQueue, isUnrated, isNull(articles.inReplyTo), not(hasReplies));
   const single = await db
-    .select({ sourceId: articles.sourceId, count: count() })
+    .select({ sourceId: articles.sourceId, count: cards })
     .from(articles)
     .innerJoin(sources, eq(sources.id, articles.sourceId))
-    .where(and(inQueue, isUnrated, isNull(articles.inReplyTo), not(hasReplies)))
+    .where(isSingle)
     .groupBy(articles.sourceId);
+  // Not the sum of those: sources can share a story.
+  const [all] = await db
+    .select({ count: cards })
+    .from(articles)
+    .innerJoin(sources, eq(sources.id, articles.sourceId))
+    .where(isSingle);
+  let total = all?.count ?? 0;
   // Rated mails with replies are needed too: they link unrated replies to their thread.
   const mails = await db
     .select({
@@ -418,24 +520,26 @@ async function countQueueCards(db: Executor): Promise<SourceCount[]> {
     for (const mail of byExternalId.values()) {
       if (mail.unrated) threads.add(groupKeyFor(mail, byExternalId));
     }
+    total += threads.size;
     if (threads.size > 0) counts.set(sourceId, (counts.get(sourceId) ?? 0) + threads.size);
   }
-  return [...counts].map(([sourceId, total]) => ({ sourceId, count: total }));
+  return { counts: [...counts].map(([sourceId, count]) => ({ sourceId, count })), total };
 }
 
 /** How many articles each source has in a list, without the list's own cap. */
-export async function loadSourceCounts(db: Executor, list: ArticleList): Promise<SourceCount[]> {
+export async function loadSourceCounts(db: Executor, list: ArticleList): Promise<SourceCounts> {
   if (list === "queue") return countQueueCards(db);
   const inList = {
     "reading-list": eq(articles.readLater, true),
     history: sql`${latestGesture} <> 'undo'`,
     loved: sql`${latestGesture} = 'love'`,
   }[list];
-  return db
+  const counts = await db
     .select({ sourceId: articles.sourceId, count: count() })
     .from(articles)
     .where(inList)
     .groupBy(articles.sourceId);
+  return { counts, total: counts.reduce((sum, row) => sum + row.count, 0) };
 }
 
 /**
@@ -542,7 +646,7 @@ export function queueRoutes(db: Executor) {
   app.get("/source-counts", async (c) => {
     const query = sourceCountsQuerySchema.safeParse(c.req.query());
     if (!query.success) return c.json({ error: "Invalid list" }, 400);
-    return c.json({ counts: await loadSourceCounts(db, query.data.list) });
+    return c.json(await loadSourceCounts(db, query.data.list));
   });
 
   app.post("/feedback", async (c) => {

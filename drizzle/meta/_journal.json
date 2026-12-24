@@ -85,6 +85,13 @@
       "when": 1797974843656,
       "tag": "0011_lemmy",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798057894729,
+      "tag": "0012_stories",
+      "breakpoints": true
     }
   ]
 }
