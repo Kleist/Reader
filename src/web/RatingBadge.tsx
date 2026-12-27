@@ -1,4 +1,5 @@
 import type { Gesture } from "../shared/feedback.ts";
+import { MATCH_BAND_STARTS } from "../shared/quality.ts";
 import { Age } from "./Age.tsx";
 
 const ratingText: Record<Gesture, string> = {
@@ -15,14 +16,19 @@ const ratingStyle: Record<Gesture, string> = {
   love: "border-pink-700 bg-pink-950 text-pink-300",
 };
 
-/** Border and text colour of a score, from red for an unlikely like to green for a likely one. */
-const matchBands = [
-  { from: 80, style: "border-emerald-700 bg-emerald-950 text-emerald-300" },
-  { from: 60, style: "border-lime-800 text-lime-300" },
-  { from: 40, style: "border-yellow-800 text-yellow-300" },
-  { from: 20, style: "border-orange-800 text-orange-400" },
-  { from: 0, style: "border-red-900 text-red-400" },
-];
+/** Border and text colour of each match band, from red for an unlikely like to green for a likely one. */
+const bandStyle: Record<(typeof MATCH_BAND_STARTS)[number], string> = {
+  80: "border-emerald-700 bg-emerald-950 text-emerald-300",
+  60: "border-lime-800 text-lime-300",
+  40: "border-yellow-800 text-yellow-300",
+  20: "border-orange-800 text-orange-400",
+  0: "border-red-900 text-red-400",
+};
+
+/** The style of a match percentage, already rounded. */
+export function matchStyle(percent: number): string {
+  return bandStyle[MATCH_BAND_STARTS.find((from) => percent >= from) ?? 0];
+}
 
 /**
  * The owner's rating of an article and the model's predicted chance of a like,
@@ -56,7 +62,7 @@ export function RatingBadge({
         <span
           data-testid="score"
           title="How likely you are to like it, as the model predicts"
-          className={`rounded-full border px-2 py-px text-xs font-medium ${matchBands.find(({ from }) => percent >= from)?.style}`}
+          className={`rounded-full border px-2 py-px text-xs font-medium ${matchStyle(percent)}`}
         >
           {percent}% match
         </span>

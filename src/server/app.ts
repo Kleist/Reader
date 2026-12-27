@@ -8,6 +8,7 @@ import type { AuthConfig } from "./env.ts";
 import { exploreRoutes } from "./explore/explore.ts";
 import type { LogBuffer } from "./logBuffer.ts";
 import { queueRoutes } from "./queue.ts";
+import { qualityRoutes } from "./ranking/quality.ts";
 import { sourcesRoutes } from "./sources.ts";
 
 /** Without `db` the app still serves login and health, but not the reading queue. */
@@ -35,6 +36,7 @@ export function createApp(config: AppConfig) {
     app.route("/api", queueRoutes(config.db));
     app.route("/api", sourcesRoutes(config.db));
     app.route("/api", exploreRoutes(config.db));
+    app.route("/api", qualityRoutes(config.db));
   }
   // Registered after all API routes and before the production SPA fallback in main.ts,
   // so a mistyped API path is a 404 rather than index.html with status 200.

@@ -10,7 +10,7 @@ export type Model = { weights: number[]; bias: number; sourceBias: Record<string
 
 export type TrainOptions = { epochs?: number; learningRate?: number; l2?: number };
 
-const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
+export const sigmoid = (z: number) => 1 / (1 + Math.exp(-z));
 
 function dot(a: readonly number[], b: readonly number[]): number {
   let sum = 0;

@@ -1,7 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 
-export const views = ["queue", "reading-list", "loved", "history", "explore", "logs"] as const;
+export const views = [
+  "queue",
+  "reading-list",
+  "loved",
+  "history",
+  "explore",
+  "quality",
+  "logs",
+] as const;
 export type View = (typeof views)[number];
 
 /**

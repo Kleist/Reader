@@ -8,6 +8,7 @@ import { LogsView } from "./LogsView.tsx";
 import { MenuButton, NavMenu } from "./NavMenu.tsx";
 import { useNavigation, type View } from "./navigation.ts";
 import { PreviewBanner, VersionLink } from "./PreviewBanner.tsx";
+import { QualityView } from "./QualityView.tsx";
 import { RatedListView } from "./RatedListView.tsx";
 import { ReadingListView } from "./ReadingListView.tsx";
 import { ReadingView } from "./ReadingView.tsx";
@@ -220,6 +221,7 @@ export function App() {
             onClose={closeArticle}
           />
         )}
+        {view === "quality" && <QualityView banner={<PreviewBanner />} menuButton={menuButton} />}
         {view === "logs" && <LogsView banner={<PreviewBanner />} menuButton={menuButton} />}
         <NavMenu
           open={menuOpen}

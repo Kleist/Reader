@@ -1,7 +1,10 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 import type { Executor } from "../db/client.ts";
+import { createDb } from "../db/client.ts";
+import { inRollback } from "../db/rollback.ts";
 import { logsResponseSchema } from "../shared/logs.ts";
+import { qualitySchema } from "../shared/quality.ts";
 import { createApp } from "./app.ts";
 import type { AuthConfig } from "./env.ts";
 import { createLogBuffer } from "./logBuffer.ts";
@@ -64,6 +67,23 @@ describe("app", () => {
     expect(body.entries.map((e) => e.message)).toEqual([
       "rank: 3 likes and 1 dislikes with embeddings; need 5 of each",
     ]);
+  });
+
+  it.runIf(process.env.DATABASE_URL)("serves the match quality only when signed in", async () => {
+    const { db, sql } = createDb(process.env.DATABASE_URL ?? "");
+    try {
+      await inRollback(db, async (tx) => {
+        const app = createApp({ auth, db: tx });
+        expect((await app.request("/api/quality")).status).toBe(401);
+        const res = await app.request("/api/quality", {
+          headers: { cookie: await sessionCookie() },
+        });
+        expect(res.status).toBe(200);
+        qualitySchema.parse(await res.json());
+      });
+    } finally {
+      await sql.end();
+    }
   });
 
   it("logs a failing API request so the Logs view shows it", async () => {
