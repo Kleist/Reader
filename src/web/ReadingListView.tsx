@@ -324,7 +324,8 @@ export function ReadingListView({
           </main>
         )
       ) : (
-        <main className="flex-1 overflow-y-auto overscroll-contain">
+        <main className="flex-1 overflow-y-auto overscroll-x-contain">
+          {/* The pull must reach the page (no overscroll-y containment), so pulling down refreshes. */}
           <div className="mx-auto max-w-2xl px-4 py-6">
             <div className="flex items-center justify-between gap-4">
               <h2 className="text-xl font-semibold text-gray-50">Reading list</h2>
