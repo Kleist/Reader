@@ -42,7 +42,7 @@ export async function latestModel(db: Executor): Promise<StoredModel | undefined
 }
 
 /** Each rated article's latest gesture: a later one (another tab, a retry) replaces an earlier one. */
-function latestEvents(db: Executor) {
+export function latestEvents(db: Executor) {
   return db
     .selectDistinctOn([feedbackEvents.articleId], {
       articleId: feedbackEvents.articleId,

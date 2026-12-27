@@ -143,6 +143,15 @@ articles not embedded yet or embedded by another embedding model, the score
 is 0, so the queue is newest first. A new swipe affects the order after the
 next scheduled run, at most `FETCH_INTERVAL_MINUTES` later.
 
+`GET /api/quality` measures the model for the Match quality view
+(`src/server/ranking/quality.ts`). Each rated card is scored by the model that
+was in use when it was rated, found among the stored ones, so no model is
+judged on ratings it learned from. The main number is how often a liked card
+scored above a disliked one (50% is chance), over the 2,000 most recently rated
+articles, then for every 100 cards to show the trend. A swipe on a
+story or thread counts once. It only says something about cards the owner rated, which are mostly
+those ranked high.
+
 Embeddings come from Voyage AI's `voyage-4-lite` (multilingual, 1024
 dimensions, 200M free tokens, then $0.02 per million), called with `fetch`
 in `src/server/embeddings/`. The text embedded is the title, source, author
