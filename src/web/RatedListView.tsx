@@ -174,7 +174,10 @@ export function RatedListView({
           )}
         </p>
       )}
-      <main className="flex-1 overflow-y-auto overscroll-contain">
+      {/* Pulling down refreshes the page from the list, but not from an open article. */}
+      <main
+        className={`flex-1 overflow-y-auto ${showCard ? "overscroll-contain" : "overscroll-x-contain"}`}
+      >
         {showCard ? (
           opened?.id === selectedId ? (
             <article aria-label={opened.title}>
